@@ -21,7 +21,7 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from datasource import base as dsbase  # noqa: E402
-from wb.sentiment_gate import sentiment_temperature  # noqa: E402
+from wb.sentiment_gate import sentiment_temperature, market_gate  # noqa: E402
 from wb.sentiment_monitor import sentiment_report  # noqa: E402
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -101,6 +101,23 @@ def build_sentiment_fields() -> dict:
     return fields
 
 
+def build_market_gate(offline: bool) -> dict:
+    """方案A市场状态门控：沪深300 站上 MA(trend_n) + 成交额趋势（参考）。"""
+    if offline:
+        return market_gate(None)
+    from datasource import baostock_ds
+    import datetime
+    today = datetime.date.today()
+    start = (today - datetime.timedelta(days=180)).strftime("%Y-%m-%d")
+    end = today.strftime("%Y-%m-%d")
+    dp = baostock_ds.index_daily("000300", start, end)
+    df = dp.value
+    if isinstance(df, pd.DataFrame) and len(df):
+        return market_gate(df)
+    return {"gate": "数据不足",
+            "gate_reason": dp.meta.get("error", "指数数据缺失")}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true", help="离线模式（不联网）")
@@ -116,12 +133,18 @@ def main() -> None:
     if args.offline:
         # 离线：温度用空字段（全缺失，应输出待标定，不编数）
         result["sentiment_gate"] = sentiment_temperature({})
+        result["market_gate"] = market_gate(None)
     else:
         try:
             fields = build_sentiment_fields()
             result["sentiment_gate"] = sentiment_temperature(fields)
         except Exception as e:  # noqa: BLE001
             result["sentiment_gate"] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
+        # 方案A市场状态门控（沪深300趋势+量能）
+        try:
+            result["market_gate"] = build_market_gate(False)
+        except Exception as e:  # noqa: BLE001
+            result["market_gate"] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
 
     # S10 情绪监控（自选股）
     if not args.offline:

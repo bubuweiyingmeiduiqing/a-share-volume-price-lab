@@ -283,11 +283,11 @@ def didi_signal(df: pd.DataFrame) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 5 日线战法（已回测参数：止损15% / 量比1.80 / 贴近±5.5% / 强平30日）
+# 5 日线战法（已回测参数：止损15% / 量比1.80 / 贴近±7%（标定）/ 强平30日）
 # ---------------------------------------------------------------------------
 
 def ma5_strategy(df: pd.DataFrame, *, vol_min: float = 1.80,
-                 close_pct: float = 5.5, stop_loss: float = 15.0) -> dict:
+                 close_pct: float = 7.0, stop_loss: float = 15.0) -> dict:
     """
     5日线战法进场判定：
       量比 ≥ vol_min 且 收盘贴近 MA5（±close_pct% 内）。
@@ -312,22 +312,75 @@ def ma5_strategy(df: pd.DataFrame, *, vol_min: float = 1.80,
 
 
 # ---------------------------------------------------------------------------
-# 首踩 5 日线识别（只认突破后第一次回踩）
+# 首踩 5 日线识别（每次突破独立识别首次回踩）
 # ---------------------------------------------------------------------------
 
-def first_pullback_ma5(df: pd.DataFrame, *, close_pct: float = 5.5,
+def scan_first_pullback(dev, breakout, close_pct: float) -> np.ndarray:
+    """
+    每次突破独立识别「首次回踩5日线」区间（O(n) 状态机）。
+
+    语义（生产与标定引擎共用同一口径）：
+      对每一次「突破」（站上 MA5 且创 N 日新高），独立识别其后
+      「先远离 MA5（dev > +close_pct）→ 首次回落贴近 MA5（|dev| ≤ close_pct）」
+      的区间。突破当天若已远离则直接进入等待回踩；过程中 dev < -close_pct
+      （跌破）视为该次突破失败作废。
+
+    参数：
+      dev       价格相对 MA5 的偏离%（array-like）
+      breakout  突破布尔（array-like）
+      close_pct 贴近阈值（%）
+    返回：bool array，True=该时点处于「突破后首次回踩5日线」区间内
+          （从回落贴近 MA5 起，到再次远离或跌破为止的每一天）。
+    """
+    dev = np.asarray(dev, dtype=float)
+    breakout = np.asarray(breakout, dtype=bool)
+    n = len(dev)
+    events = np.zeros(n, dtype=bool)
+    state = "idle"          # idle / need_extend / need_pullback / in_pullback
+    for i in range(n):
+        d = dev[i]
+        b = bool(breakout[i])
+        if state == "idle":
+            if b:
+                state = "need_pullback" if d > close_pct else "need_extend"
+        elif state == "need_extend":
+            if d < -close_pct:
+                state = "idle"
+                if b:
+                    state = "need_pullback" if d > close_pct else "need_extend"
+            elif d > close_pct:
+                state = "need_pullback"
+        elif state == "need_pullback":
+            if d < -close_pct:
+                state = "idle"
+                if b:
+                    state = "need_pullback" if d > close_pct else "need_extend"
+            elif -close_pct <= d <= close_pct:
+                events[i] = True
+                state = "in_pullback"
+        elif state == "in_pullback":
+            if d < -close_pct or d > close_pct:
+                state = "idle"          # 首踩区间结束（跌破或再次远离）
+                if b:
+                    state = "need_pullback" if d > close_pct else "need_extend"
+            else:
+                events[i] = True        # 仍在首踩区间内
+    return events
+
+
+def first_pullback_ma5(df: pd.DataFrame, *, close_pct: float = 7.0,
                        breakout_n: int = 20) -> dict:
     """
-    识别「首次回踩5日线」（状态机：突破 -> 远离 -> 首踩 -> 再远离 -> 二踩）。
+    识别「当前是否处于突破后的首次回踩5日线」区间。
 
-    语义：
-      1. 突破 = 收盘站上 MA5 且创 breakout_n 日新高（min_periods=1，早期可判）；
-      2. 突破后价格先「远离 MA5」（dev > +close_pct%），随后第一次回落到
-         「贴近 MA5」（|dev| ≤ close_pct%）= 首次回踩（计 1 次回踩段）；
-      3. 该回踩段结束（再次远离，dev > +close_pct 或跌破 dev < -close_pct）；
-      4. 之后再次贴近 = 第二次回踩，不再触发（只认第一次）。
+    每次突破独立识别：突破（站上 MA5 且创 breakout_n 日新高）→ 远离
+    （dev > +close_pct%）→ 首次回落贴近 MA5（|dev| ≤ close_pct%）= 首踩区间，
+    区间持续到再次远离或跌破为止。
 
-    返回 triggered + touch_count（回踩段数）+ 首踩日期。
+    返回：
+      triggered        今日是否处于首踩区间内
+      touch_count      历史首踩区间段数
+      first_touch_date 首次进入首踩区间的日期
     """
     if df is None or len(df) < breakout_n + 1:
         return {"triggered": False, "reason": "数据不足", "touch_count": 0,
@@ -336,53 +389,28 @@ def first_pullback_ma5(df: pd.DataFrame, *, close_pct: float = 5.5,
     ma5 = out["close"].rolling(5, min_periods=5).mean()
     dev = (out["close"] - ma5) / ma5 * 100.0
     new_high = out["close"] >= out["close"].rolling(breakout_n, min_periods=1).max()
-    breakout = (out["close"] > ma5) & new_high
+    breakout = ((out["close"] > ma5) & new_high).values
+    events = scan_first_pullback(dev.values, breakout, close_pct)
 
-    pullback_count = 0          # 已完成的回踩段数
-    state = "pre"               # pre / broken / extended / in_pullback
-    first_touch_idx = None
+    triggered = bool(events[-1])
+    # 区间段数 = 上升沿计数
+    rising = events & ~np.roll(events, 1)
+    rising[0] = events[0]
+    touch_count = int(rising.sum())
+    first_idx = int(np.argmax(events)) if events.any() else None
+    first_touch_date = (str(out["date"].iloc[first_idx])
+                        if first_idx is not None else None)
 
-    for i in range(len(out)):
-        dev_i = float(dev.iloc[i])
-        is_breakout = bool(breakout.iloc[i])
-
-        if state == "pre":
-            if is_breakout:
-                # 突破：当天就远离 -> 直接 extended；否则 broken（贴近，等待远离）
-                state = "extended" if dev_i > close_pct else "broken"
-        elif state == "broken":
-            if dev_i > close_pct:
-                state = "extended"      # 远离了
-            elif dev_i < -close_pct:
-                state = "pre"           # 突破失败（跌破），重新等待突破
-        elif state == "extended":
-            if -close_pct <= dev_i <= close_pct:
-                # 从远离回落贴近 = 一次回踩段起点
-                pullback_count += 1
-                if first_touch_idx is None:
-                    first_touch_idx = i
-                state = "in_pullback"
-        elif state == "in_pullback":
-            if dev_i > close_pct or dev_i < -close_pct:
-                state = "extended"      # 回踩段结束（再次远离或跌破）
-
-    # 触发条件：恰好 1 个回踩段，且当前仍在该回踩段内（贴近 MA5）
-    cur_dev = float(dev.iloc[-1])
-    currently_near = -close_pct <= cur_dev <= close_pct
-    triggered = pullback_count == 1 and state == "in_pullback" and currently_near
-
-    first_touch_date = (str(out["date"].iloc[first_touch_idx])
-                        if first_touch_idx is not None else None)
     return {
         "triggered": triggered,
         "reason": "OK" if triggered else
-                  (f"回踩 {pullback_count} 段（需恰好1段）" if pullback_count
-                   else "未出现突破后回踩"),
-        "touch_count": pullback_count,
+                  (f"历史首踩 {touch_count} 段，今日不在区间内" if touch_count
+                   else "未出现突破后首踩"),
+        "touch_count": touch_count,
         "first_touch_date": first_touch_date,
         "values": {"ma5": round(float(ma5.iloc[-1]), 2),
                    "close": round(float(out["close"].iloc[-1]), 2),
-                   "dev_pct": round(cur_dev, 2)},
+                   "dev_pct": round(float(dev.iloc[-1]), 2)},
     }
 
 

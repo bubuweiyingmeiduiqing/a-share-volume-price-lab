@@ -23,8 +23,9 @@ BASE = Path(__file__).resolve().parent  # deploy/workbench
 # ---------------------------------------------------------------------------
 
 DEFAULTS: dict[str, Any] = {
-    # ---- S1 情绪温度计门控 ----
-    # H/L/X/Y 未标定 -> None。合成权重已定（可复算），仅门控阈值待标定。
+    # ---- S1 情绪温度计（市场宽度观测值，非门控决策）----
+    # 情绪温度 H/L/X/Y 无法标定（涨停池历史仅30日）-> 保持 None，
+    # 情绪温度计仅作「市场宽度情绪」观测值输出，不下手紧/手松结论。
     "sentiment.weight_limit_height": 0.25,   # 连板高度
     "sentiment.weight_adv_dec": 0.25,        # 涨跌比
     "sentiment.weight_limit_counts": 0.20,   # 涨停/跌停家数
@@ -35,6 +36,14 @@ DEFAULTS: dict[str, Any] = {
     "sentiment.gate_X": None,                # 连板高度≥X 附加手松（待标定）
     "sentiment.gate_Y": None,                # 连板高度≤Y 附加手紧（待标定）
 
+    # ---- 市场状态门控（方案 A：沪深300 趋势 + 量能，替代手紧手松）----
+    # 标定(2026-12-03, 沪深300 2015-2026)：趋势 MA20 有微弱区分度
+    #   (站上 h20 收益 0.50% vs 跌破 0.02%，胜率 53.7% vs 47.6%)
+    #   量能维度无增量贡献 → 门控主用趋势 MA20，量能仅作参考输出。
+    # 诚实声明：此为弱门控（分年一致性差），非强择时 alpha，仅作粗门控。
+    "gate.trend_n": 20,                      # 趋势 MA 周期（标定）
+    "gate.vol_n": 20,                        # 量能 MA 周期（参考，标定无增量）
+
     # ---- S2 板块 20 日线广度 ----
     "breadth.top_pct": None,                 # 见顶区间上沿 70~80%（待标定）
     "breadth.bottom_pct": None,              # 回调区间 30~50%（待标定）
@@ -42,19 +51,28 @@ DEFAULTS: dict[str, Any] = {
     "breadth.suspend_rule": "skip",          # 停牌股处理：skip(剔除)/below(按不站上)
 
     # ---- S3 龙头筛选 ----
-    "leader.vol_breakout_mult": 1.5,         # 放量突破量比阈值
+    # vol_breakout_mult 标定(2026-12-03)：放量突破 vs 无放量突破超额差异不显著
+    #   (量比<1.5 对照 h10 超额 0.99%，量比≥1.5 为 1.05%，≥2.5 反而 0.95%)
+    #   → 「放量」并非突破后的增强因子，保留 1.5 作温和过滤即可
+    "leader.vol_breakout_mult": 1.5,
     "leader.vol_shrink_mult": 0.7,           # 缩量回踩量比阈值
     "leader.rs_n": 20,                       # 相对强度 N 日
 
     # ---- S4 首踩 5 日线 + KDJ ----
-    "pullback.close_pct": 5.5,               # 贴近 MA5 ±5.5%（已回测）
+    # close_pct 已标定(2026-12-03 沪深300 2020-2026 回测)：最优 7%，5~8% 区间平滑
+    #   (h10 超额 1.72%，样本 3147，分 7 年均为正超额)
+    "pullback.close_pct": 7.0,
     "pullback.vol_min": 1.80,                # 量比 1.80（已回测）
     "pullback.stop_loss": 15.0,              # 止损 15%（已回测）
     "pullback.force_exit_days": 30,          # 强平 30 日（已回测）
-    "pullback.kdj_d_thresh": 30.0,           # D 信号：D < 30 低位金叉
+    # kdj_d_thresh 已标定：D 阈值 20~50 超额均在 0.68~0.77%，不敏感，30 合理默认
+    "pullback.kdj_d_thresh": 30.0,
     "pullback.first_position": 0.10,         # 首仓 ≤10%
 
     # ---- S5 持股退出 ----
+    # 标定(2026-12-03)负向发现：S1/滴滴 在沪深300蓝筹上退出有效性不成立
+    #   (S1 放量长阴后 h10 超额为正=反弹；滴滴后「继续跌占比」仅 51.5%≈抛硬币)
+    #   两者主战场是题材/游资个股，蓝筹机构定价无洗盘结构 → 仅适用题材股，蓝筹慎用
     "exit.s1_vol_min": 1.5,
     "exit.s1_body_min": -5.0,
 

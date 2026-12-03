@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pandas as pd
+
 from .config import DEFAULTS
 
 
@@ -125,4 +127,66 @@ def sentiment_temperature(fields: dict[str, Any],
                    for k, v in scores.items()},
         "weights": w,
         "fields": fields,
+    }
+
+
+def market_gate(index_df: Any, params: dict[str, Any] | None = None) -> dict:
+    """
+    市场状态门控（方案 A）：沪深300 趋势（站上/跌破 MA）为主，成交额趋势为参考。
+
+    标定结论（2026-12-03，沪深300 2015-2026 回测）：
+      趋势 MA20 有微弱区分度（站上 h20 收益 0.50% vs 跌破 0.02%，胜率 53.7% vs 47.6%），
+      量能维度无增量贡献 → 门控主用趋势，量能仅作参考输出，不参与门控判定。
+
+    输入 index_df：沪深300 日线（date, close, amount 可选），升序。
+    返回 gate（手松/手紧/数据不足）+ trend_up + vol_expand + 依据 + 明细。
+    """
+    p = params or DEFAULTS
+    trend_n = int(p.get("gate.trend_n", 20))
+    vol_n = int(p.get("gate.vol_n", 20))
+
+    if index_df is None or len(index_df) < trend_n:
+        return {"gate": "数据不足", "gate_reason": f"指数日线不足 {trend_n} 根",
+                "trend_up": None, "vol_expand": None}
+
+    out = index_df.copy()
+    close = out["close"].astype(float)
+    ma_trend = close.rolling(trend_n, min_periods=trend_n).mean()
+
+    trend_up = None
+    if pd.notna(ma_trend.iloc[-1]):
+        trend_up = bool(close.iloc[-1] > ma_trend.iloc[-1])
+
+    vol_expand = None
+    ma_vol = None
+    amount_val = None
+    if "amount" in out.columns and len(out) >= vol_n:
+        amount = out["amount"].astype(float)
+        amount_val = float(amount.iloc[-1]) if pd.notna(amount.iloc[-1]) else None
+        ma_vol_series = amount.rolling(vol_n, min_periods=vol_n).mean()
+        if pd.notna(ma_vol_series.iloc[-1]) and amount_val is not None:
+            ma_vol = float(ma_vol_series.iloc[-1])
+            vol_expand = amount_val > ma_vol
+
+    if trend_up is None:
+        gate = "数据不足"
+        gate_reason = f"MA{trend_n} 未预热，数据不足"
+    elif trend_up:
+        gate = "手松"
+        gate_reason = f"沪深300 站上 MA{trend_n}"
+    else:
+        gate = "手紧"
+        gate_reason = f"沪深300 跌破 MA{trend_n}"
+
+    return {
+        "gate": gate,
+        "gate_reason": gate_reason,
+        "trend_up": trend_up,
+        "vol_expand": vol_expand,
+        "values": {
+            "close": round(float(close.iloc[-1]), 2),
+            "ma_trend": round(float(ma_trend.iloc[-1]), 2) if pd.notna(ma_trend.iloc[-1]) else None,
+            "amount": amount_val,
+            "ma_vol": round(ma_vol, 2) if ma_vol is not None else None,
+        },
     }

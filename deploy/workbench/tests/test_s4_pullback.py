@@ -36,27 +36,56 @@ def test_kdj_low_cross_detection():
     assert kdj["kdj_cross_low"].any()
 
 
-def test_first_pullback_only_once():
-    """AC-S4.3：首次回踩只认第一次，第二次不触发。"""
-    # 突破 -> 首踩 -> 再远离 -> 二踩（回踩 2 段，不触发）
-    prices = ([10] * 20 + [11, 12, 13, 14] +      # 突破远离
-              [13.6, 13.2, 13.0, 12.9] +          # 首踩（贴近）
-              [13.5, 14.0, 14.5] +                # 再远离
-              [14.3, 14.0, 13.8, 13.7])          # 二踩
-    df = make_daily(prices)
-    r = ind.first_pullback_ma5(df)
-    assert r["touch_count"] >= 2
-    assert r["triggered"] is False
+def test_scan_first_pullback_unit():
+    """AC-S4.3 单元：状态机精确识别首踩区间（每次突破独立）。"""
+    # close_pct=7；突破(idx3)远离→首踩区间(idx5,6)→再突破(idx7)远离→二踩区间(idx9,10)
+    dev = np.array([0, 0, 0, 10, 10, 3, 3, 10, 10, 3, 3])
+    brk = np.array([False, False, False, True, False, False, False,
+                    True, False, False, False])
+    ev = ind.scan_first_pullback(dev, brk, 7.0)
+    expected = np.array([False] * 5 + [True, True, False, False, True, True])
+    assert (ev == expected).all()
+
+
+def test_scan_first_pullback_break_fail():
+    """AC-S4.3 单元：突破后跌破（dev<-close_pct）作废，不再触发首踩。"""
+    dev = np.array([0, 0, 0, 10, 10, -10, 3, 3])
+    brk = np.array([False, False, False, True, False, False, False, False])
+    ev = ind.scan_first_pullback(dev, brk, 7.0)
+    assert not ev.any()
 
 
 def test_first_pullback_single_trigger():
-    """AC-S4.3 反向：恰好一次回踩 -> 触发。"""
+    """AC-S4.3：单次突破→远离→首踩区间，当前处于区间内 -> 触发，段数=1。"""
     prices = ([10] * 20 + [11, 12, 13, 14] +      # 突破远离
-              [13.6, 13.2, 13.0, 12.9, 12.85])   # 首踩（浅回踩，dev 不深破）
+              [13.6, 13.2, 13.0, 12.9, 12.85])   # 首踩区间（dev 贴近，未深破）
     df = make_daily(prices)
     r = ind.first_pullback_ma5(df)
     assert r["touch_count"] == 1
     assert r["triggered"] is True
+
+
+def test_first_pullback_after_far_away():
+    """AC-S4.3：首踩后再快速拉升（真正远离 dev>+7%）-> 区间结束，不触发。"""
+    prices = ([10] * 20 + [11, 12, 13, 14] +
+              [13.6, 13.2, 13.0, 12.9] +          # 首踩
+              [14, 15.5, 17, 18.5, 20])          # 快速拉升，dev 破 +7%
+    df = make_daily(prices)
+    r = ind.first_pullback_ma5(df)
+    assert r["touch_count"] == 1
+    assert r["triggered"] is False
+
+
+def test_first_pullback_multi_breakout_independent():
+    """AC-S4.3：两次独立突破各识别一段首踩（修复「单次贯穿」bug）。"""
+    prices = ([10] * 20 + [11, 12, 13, 14] +      # 突破1
+              [13.6, 13.2, 13.0, 12.9] +          # 首踩1
+              [14, 15.5, 17, 18.5, 20] +          # 拉升+突破2
+              [19.5, 19.0, 18.6, 18.3, 18.2])    # 二踩（第二段首踩区间）
+    df = make_daily(prices)
+    r = ind.first_pullback_ma5(df)
+    # 关键：历史应识别出 ≥2 段（不是旧版「只认第一次」的 1 段贯穿）
+    assert r["touch_count"] >= 2
 
 
 def test_and_logic_no_trigger():

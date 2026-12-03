@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""S1 情绪温度计门控 验收测试（AC-S1.1 ~ AC-S1.5）。"""
+"""S1 情绪温度计门控 + 方案A市场状态门控 验收测试（AC-S1.1 ~ AC-S1.5 + AC-GATE）。"""
+import numpy as np
+import pandas as pd
 import pytest
 
-from wb.sentiment_gate import sentiment_temperature
+from wb.sentiment_gate import sentiment_temperature, market_gate
 
 # 已标定阈值（用于门控规则测试）
 CALIBRATED = {
@@ -66,6 +68,51 @@ def test_all_missing(ac_s1_1):
     r = sentiment_temperature({})
     assert r["temperature"] is None
     assert r["gate"] == "待标定"
+
+
+# ---------------------------------------------------------------------------
+# 方案A 市场状态门控（沪深300 趋势 + 量能参考）
+# ---------------------------------------------------------------------------
+
+def _index_df(close_seq, amount_seq=None):
+    n = len(close_seq)
+    close = np.asarray(close_seq, dtype=float)
+    amount = (np.asarray(amount_seq, dtype=float)
+              if amount_seq is not None else np.full(n, 1.0e11))
+    return pd.DataFrame({
+        "date": pd.date_range("2026-01-01", periods=n).strftime("%Y-%m-%d"),
+        "close": close, "amount": amount,
+    })
+
+
+def test_market_gate_up():
+    """方案A：沪深300 持续上涨站上 MA20 -> 手松。"""
+    r = market_gate(_index_df(np.linspace(3000, 4000, 60)))
+    assert r["gate"] == "手松"
+    assert r["trend_up"] is True
+    assert r["values"]["ma_trend"] is not None
+
+
+def test_market_gate_down():
+    """方案A：沪深300 持续下跌跌破 MA20 -> 手紧。"""
+    r = market_gate(_index_df(np.linspace(4000, 3000, 60)))
+    assert r["gate"] == "手紧"
+    assert r["trend_up"] is False
+
+
+def test_market_gate_insufficient():
+    """方案A：数据不足（None / <20 根）-> 数据不足，不 crash。"""
+    assert market_gate(None)["gate"] == "数据不足"
+    assert market_gate(_index_df(np.linspace(3000, 3100, 15)))["gate"] == "数据不足"
+
+
+def test_market_gate_vol_reference_only():
+    """方案A：量能仅作参考，不改变门控判定（站上MA20但量能萎缩仍手松）。"""
+    # 站上 MA20，但成交额持续萎缩（amount 递减）
+    r = market_gate(_index_df(np.linspace(3000, 4000, 60),
+                              np.linspace(2.0e11, 1.0e11, 60)))
+    assert r["gate"] == "手松"          # 门控只看趋势
+    assert r["vol_expand"] is False     # 量能萎缩（参考值）
 
 
 # ---------------------------------------------------------------------------
