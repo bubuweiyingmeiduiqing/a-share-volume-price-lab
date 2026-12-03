@@ -32,11 +32,12 @@ log() { echo "[deploy] $*"; }
 usage() {
     cat <<'EOF'
 用法：
-  deploy_vps.sh --app regular|daban|all [--commit <sha|origin/main>] [--branch main]
+  deploy_vps.sh --app regular|daban|workbench|all [--commit <sha|origin/main>] [--branch main]
                 [--repo-dir DIR] [--no-selftest] [--dry-run]
 
 示例：
   ./deploy/deploy_vps.sh --app regular --commit origin/main
+  ./deploy/deploy_vps.sh --app workbench --commit origin/main
   ./deploy/deploy_vps.sh --app all --commit 1a2b3c4
 EOF
 }
@@ -55,7 +56,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$APP" ] || { usage; exit 2; }
-case "$APP" in regular|daban|all) ;; *) die "--app 只能是 regular/daban/all" ;; esac
+case "$APP" in regular|daban|workbench|all) ;; *) die "--app 只能是 regular/daban/workbench/all" ;; esac
 [ -d "$REPO_DIR/.git" ] || die "找不到仓库 clone：$REPO_DIR（先 git clone）"
 
 cd "$REPO_DIR"
@@ -88,6 +89,11 @@ deploy_one() {
         daban)
             src="deploy/daban_paper"
             dst="$HOME/daban_paper"
+            config=""
+            ;;
+        workbench)
+            src="deploy/workbench"
+            dst="$HOME/workbench"
             config=""
             ;;
         *) die "未知 app：$app" ;;
@@ -145,6 +151,7 @@ deploy_one() {
     log "[$app] import 检查"
     local import_check="import run_daily"
     [ "$app" = "regular" ] && import_check="import run_daily, deploy_check"
+    [ "$app" = "workbench" ] && import_check="import run_daily, wb.indicators, wb.ai, wb.sentiment_gate, wb.breadth, wb.leader, wb.pullback, wb.exit_mgmt, wb.rotation, wb.prediction, wb.performance, wb.stock_data, wb.sentiment_monitor, wb.valuation"
     if ! ( cd "$dst" && python3 -c "$import_check" ); then
         log "[$app] import 失败，回滚"
         if [ -d "$backup" ] && [ -n "$(ls -A "$backup" 2>/dev/null)" ]; then
@@ -205,7 +212,7 @@ PY
 }
 
 case "$APP" in
-    all) deploy_one regular; deploy_one daban ;;
+    all) deploy_one regular; deploy_one daban; deploy_one workbench ;;
     *) deploy_one "$APP" ;;
 esac
 

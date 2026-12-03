@@ -21,6 +21,11 @@ deploy/daban_paper/state/
 deploy/daban_paper/cache/
 deploy/daban_paper/logs/
 deploy/daban_paper/reports/
+deploy/workbench/state/
+deploy/workbench/out/
+deploy/workbench/cache/
+deploy/workbench/logs/
+deploy/workbench/reports/
 *.pkl
 *.tmp
 
