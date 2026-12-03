@@ -89,18 +89,22 @@ def breadth_history(closes: dict[str, pd.Series], ma_n: int = 20,
 
 def classify_zone(breadth: float | None, params: dict | None = None) -> dict:
     """
-    区间判定：70~80% 见顶 / 30~50% 回调 / 回调后企稳。
-    阈值未标定 -> zone="待标定"。
+    区间判定：bottom（超跌买点，已标定=30%）/ top（见顶线，证伪不设）。
+    支持「只标定 bottom、top 未标定」：广度≤bottom 判「回调区」，
+    top 未标定时不下「见顶」结论，广度>bottom 一律「中性区」。
     """
     p = params or DEFAULTS
     top = p.get("breadth.top_pct")
     bottom = p.get("breadth.bottom_pct")
     if breadth is None:
         return {"zone": "待标定", "reason": "广度数据缺失"}
-    if top is None or bottom is None:
-        return {"zone": "待标定", "reason": "区间阈值 70~80%/30~50% 未回测标定"}
+    # 超跌买点：广度 ≤ bottom（bottom 已标定）
+    if bottom is not None and breadth <= bottom:
+        return {"zone": "回调区", "reason": f"广度 {breadth}% ≤ 回调线 {bottom}%（超跌买点）"}
+    # 见顶线：证伪不设 → 不下见顶结论
+    if top is None:
+        return {"zone": "中性区",
+                "reason": f"广度 {breadth}% > 回调线 {bottom}%，见顶线未标定（高广度=动量非见顶）"}
     if breadth >= top:
         return {"zone": "见顶区", "reason": f"广度 {breadth}% ≥ {top}%"}
-    if breadth <= bottom:
-        return {"zone": "回调区", "reason": f"广度 {breadth}% ≤ {bottom}%"}
     return {"zone": "中性区", "reason": f"广度 {breadth}% 介于 {bottom}%~{top}%"}

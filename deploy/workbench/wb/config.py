@@ -45,8 +45,11 @@ DEFAULTS: dict[str, Any] = {
     "gate.vol_n": 20,                        # 量能 MA 周期（参考，标定无增量）
 
     # ---- S2 板块 20 日线广度 ----
-    "breadth.top_pct": None,                 # 见顶区间上沿 70~80%（待标定）
-    "breadth.bottom_pct": None,              # 回调区间 30~50%（待标定）
+    # 标定(2026-12-03, 全市场代理=沪深300池172只 2020-2026)：吴川线性假设不成立，
+    #   真实结构 U 型：广度<30% 超跌买点(h20 +1.46%，基准13倍)；广度>80% 动量延续非见顶(样本87天分年不稳)
+    #   → bottom_pct=30（超跌买点，已标定）；top_pct 不设（高广度=动量非见顶，见顶假设证伪）
+    "breadth.top_pct": None,                 # 见顶线：证伪，不设（高广度是动量延续，非见顶）
+    "breadth.bottom_pct": 30.0,              # 超跌买点（标定：广度≤30% 未来 h20 显著正收益）
     "breadth.history_days": 120,             # 历史回溯天数
     "breadth.suspend_rule": "skip",          # 停牌股处理：skip(剔除)/below(按不站上)
 

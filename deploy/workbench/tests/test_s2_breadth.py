@@ -64,9 +64,11 @@ def test_breadth_history():
     assert len(hist) >= 20   # 至少 MA20 预热后有效
 
 
-def test_classify_not_calibrated():
-    """AC-S2.4：区间阈值未标定 -> 待标定。"""
-    assert classify_zone(40)["zone"] == "待标定"
+def test_classify_bottom_only():
+    """AC-S2.4：bottom 已标定(30)、top 证伪不设。广度≤30 判回调，>30 判中性（不下见顶结论）。"""
+    assert classify_zone(20)["zone"] == "回调区"   # ≤30 超跌买点
+    assert classify_zone(40)["zone"] == "中性区"   # >回调线，见顶线未标定
+    assert classify_zone(None)["zone"] == "待标定"  # 数据缺失
 
 
 def test_classify_calibrated():

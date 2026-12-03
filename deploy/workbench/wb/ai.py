@@ -57,7 +57,9 @@ class DeepSeekClient:
 
     def __init__(self, api_key: str | None = None, model: str = DEFAULT_MODEL,
                  temperature: float = 0.0, timeout: int = 60):
-        self.api_key = api_key or _load_env_key()
+        # None=自动从环境/.env 读；显式传值（含空串）则不再 fallback，
+        # 保证「显式空 key」能正确触发缺 key 报错（测试可复现）。
+        self.api_key = _load_env_key() if api_key is None else api_key
         self.model = model
         self.temperature = temperature
         self.timeout = timeout
