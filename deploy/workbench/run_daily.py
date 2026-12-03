@@ -6,8 +6,8 @@ workbench 每日编排入口（deploy_vps.sh 硬性要求存在）。
 不做决策，只产出「规则引擎结果 + 来源时间」，供 AI 解读层注入。
 
 用法：
-  python3 run_daily.py                # 全量跑
-  python3 run_daily.py --offline      # 离线模式（用 tests/fixtures 数据，不联网）
+  python3 run_daily.py                # 全量跑（联网）
+  python3 run_daily.py --offline      # 离线模式（全缺失降级，不联网）
 """
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ import json
 import os
 import sys
 
+import pandas as pd
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from datasource import base as dsbase  # noqa: E402
-from wb import config as cfg  # noqa: E402
 from wb.sentiment_gate import sentiment_temperature  # noqa: E402
-from wb.sentiment_monitor import sentiment_report, em_code  # noqa: E402
+from wb.sentiment_monitor import sentiment_report  # noqa: E402
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(BASE, "out")
@@ -35,32 +36,47 @@ WATCHLIST = [
 ]
 
 
+def _latest_trade_date(max_back: int = 10) -> str:
+    """从今天往回找最近交易日（涨停池能返回数据的日期）。"""
+    from datasource import em
+    today = pd.Timestamp.now()
+    for i in range(max_back):
+        d = (today - pd.Timedelta(days=i)).strftime("%Y%m%d")
+        zt = em.zt_pool(d)
+        df = zt.value
+        if isinstance(df, pd.DataFrame) and len(df) and "连板数" in df.columns:
+            return d
+    return today.strftime("%Y%m%d")
+
+
 def build_sentiment_fields() -> dict:
     """S1 情绪温度计 5 项基础数据（带来源·时间）。"""
     from datasource import em
     fields = {}
-    as_of = dsbase.now_str()
+
+    trade_date = _latest_trade_date()
 
     # 连板高度 + 炸板率 + 涨停家数
-    zt = em.zt_pool("")
-    zt_df = zt.value if isinstance(zt.value, __import__("pandas").DataFrame) else None
-    if zt_df is not None and len(zt_df) and "连板数" in zt_df.columns:
+    zt = em.zt_pool(trade_date)
+    zt_df = zt.value
+    if isinstance(zt_df, pd.DataFrame) and len(zt_df) and "连板数" in zt_df.columns:
         fields["limit_height"] = float(zt_df["连板数"].max())
         fields["zt_count"] = int(len(zt_df))
-        fields["break_rate"] = float((zt_df["炸板次数"] > 0).mean()) if "炸板次数" in zt_df.columns else None
+        fields["break_rate"] = (float((zt_df["炸板次数"] > 0).mean())
+                                if "炸板次数" in zt_df.columns else None)
     else:
         fields["limit_height"] = None
         fields["zt_count"] = None
         fields["break_rate"] = None
 
     # 跌停家数
-    dt = em.dt_pool("")
-    dt_df = dt.value if isinstance(dt.value, __import__("pandas").DataFrame) else None
-    fields["dt_count"] = int(len(dt_df)) if dt_df is not None and len(dt_df) else None
+    dt = em.dt_pool(trade_date)
+    dt_df = dt.value
+    fields["dt_count"] = int(len(dt_df)) if isinstance(dt_df, pd.DataFrame) and len(dt_df) else None
 
     # 涨跌比（行业板块上涨/下跌家数求和）
     board = em.board_industry()
-    if isinstance(board.value, __import__("pandas").DataFrame) and "上涨家数" in board.value.columns:
+    if isinstance(board.value, pd.DataFrame) and "上涨家数" in board.value.columns:
         up = board.value["上涨家数"].astype(float).sum()
         dn = board.value["下跌家数"].astype(float).sum()
         fields["adv_dec_ratio"] = round(up / dn, 2) if dn > 0 else None
@@ -69,7 +85,7 @@ def build_sentiment_fields() -> dict:
 
     # 两市成交额（上证+深证）
     idx = em.index_spot()
-    if isinstance(idx.value, __import__("pandas").DataFrame):
+    if isinstance(idx.value, pd.DataFrame):
         sh = idx.value[idx.value["代码"] == "sh000001"]
         sz = idx.value[idx.value["代码"] == "sz399001"]
         amt = 0.0
@@ -81,6 +97,7 @@ def build_sentiment_fields() -> dict:
     else:
         fields["amount"] = None
 
+    fields["_trade_date"] = trade_date
     return fields
 
 
@@ -98,8 +115,7 @@ def main() -> None:
 
     if args.offline:
         # 离线：温度用空字段（全缺失，应输出待标定，不编数）
-        temp = sentiment_temperature({})
-        result["sentiment_gate"] = temp
+        result["sentiment_gate"] = sentiment_temperature({})
     else:
         try:
             fields = build_sentiment_fields()
@@ -113,7 +129,7 @@ def main() -> None:
             from datasource import em
             hr = em.hot_rank()
             hr_df = hr.value
-            if hr_df is not None and len(hr_df) and "rank" not in hr_df.columns:
+            if isinstance(hr_df, pd.DataFrame) and len(hr_df) and "rank" not in hr_df.columns:
                 hr_df = hr_df.rename(columns={"当前排名": "rank", "代码": "em_code",
                                               "股票简称": "name", "涨跌幅": "pct"})
             report = sentiment_report(WATCHLIST, hr_df,
