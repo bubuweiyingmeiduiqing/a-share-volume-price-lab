@@ -121,6 +121,7 @@ def build_market_gate(offline: bool) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true", help="离线模式（不联网）")
+    parser.add_argument("--ai", action="store_true", help="调用 DeepSeek 解读层（需 DEEPSEEK_API_KEY）")
     args = parser.parse_args()
 
     as_of = dsbase.now_str()
@@ -161,6 +162,30 @@ def main() -> None:
             result["sentiment_monitor"] = report
         except Exception as e:  # noqa: BLE001
             result["sentiment_monitor"] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
+
+    # AI 解读层（可选，--ai 开启；失败降级，不影响规则引擎快照落盘）
+    if args.ai:
+        from wb.ai import (DeepSeekClient, ai1_daily_review,
+                           ai4_market_state, check_number_consistency)
+        from wb.ai import _load_env_key
+        key = _load_env_key()
+        if not key:
+            result["ai"] = {"error": "未配置 DEEPSEEK_API_KEY（环境变量或 .env 文件）"}
+        else:
+            client = DeepSeekClient()
+            ai_out = {}
+            for name, fn in (("daily_review", ai1_daily_review),
+                             ("market_state", ai4_market_state)):
+                try:
+                    text = fn(client, result)
+                    # AC-AI.2 数字一致性校验，随结果一并落盘供审查
+                    ai_out[name] = {
+                        "text": text,
+                        "consistency": check_number_consistency(text, result),
+                    }
+                except Exception as e:  # noqa: BLE001
+                    ai_out[name] = {"error": f"{type(e).__name__}: {str(e)[:120]}"}
+            result["ai"] = ai_out
 
     out_path = os.path.join(OUT, "workbench_snapshot.json")
     with open(out_path, "w", encoding="utf-8") as f:

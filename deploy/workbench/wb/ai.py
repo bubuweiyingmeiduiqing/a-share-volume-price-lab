@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # 客户端
@@ -24,13 +25,39 @@ import re
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-chat"
 
+# .env 查找顺序（不硬编码、不进 git）：
+#   1) 环境变量 DEEPSEEK_API_KEY（最高优先，cron 可通过 env 注入）
+#   2) 工作台根目录 deploy/workbench/.env
+#   3) ~/.workbench/env
+_ENV_PATHS = [
+    Path(__file__).resolve().parent.parent / ".env",
+    Path.home() / ".workbench" / "env",
+]
+
+
+def _load_env_key() -> str:
+    """从环境变量或受保护文件读取 DEEPSEEK_API_KEY。绝不硬编码。"""
+    key = os.environ.get("DEEPSEEK_API_KEY", "")
+    if key:
+        return key
+    for p in _ENV_PATHS:
+        try:
+            if p.exists():
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line.startswith("DEEPSEEK_API_KEY="):
+                        return line.split("=", 1)[1].strip().strip('"').strip("'")
+        except OSError:
+            continue
+    return ""
+
 
 class DeepSeekClient:
-    """DeepSeek 客户端。key 从环境变量 DEEPSEEK_API_KEY 读。"""
+    """DeepSeek 客户端。key 从环境变量 DEEPSEEK_API_KEY 或受保护文件读。"""
 
     def __init__(self, api_key: str | None = None, model: str = DEFAULT_MODEL,
                  temperature: float = 0.0, timeout: int = 60):
-        self.api_key = api_key or os.environ.get("DEEPSEEK_API_KEY", "")
+        self.api_key = api_key or _load_env_key()
         self.model = model
         self.temperature = temperature
         self.timeout = timeout
@@ -62,9 +89,15 @@ class DeepSeekClient:
 # ---------------------------------------------------------------------------
 
 def extract_numbers(text: str) -> set[str]:
-    """提取文本中所有数字（含小数、百分号），归一化为字符串集合。"""
+    """提取文本中所有数字（含小数、百分号），归一化为字符串集合。
+
+    先剔除日期(YYYY-MM-DD)与时间(HH:MM)整段，避免把年月日/时分误判为数据数字。
+    保留负号与百分号语义（负数涨跌幅仍需区分方向）。
+    """
+    cleaned = re.sub(r"\d{4}-\d{1,2}-\d{1,2}", " ", text)  # 日期 2026-12-03
+    cleaned = re.sub(r"\d{1,2}:\d{2}", " ", cleaned)       # 时间 15:45
     nums = set()
-    for m in re.finditer(r"-?\d+(?:\.\d+)?%?", text):
+    for m in re.finditer(r"-?\d+(?:\.\d+)?%?", cleaned):
         token = m.group(0)
         # 归一化：去尾随 %
         token = token.rstrip("%")
@@ -78,14 +111,21 @@ def extract_numbers(text: str) -> set[str]:
 
 
 def collect_input_numbers(data_block: dict) -> set[str]:
-    """递归收集输入数据块中的所有数字（归一化两位小数）。"""
+    """递归收集输入数据块中的所有数字（归一化两位小数）。
+
+    字符串里的数字（如名称/代码「沪深300」「PCB237」）也纳入输入允许集合，
+    避免把指数名/代码里的数字误判为 AI 编造。
+    """
     nums = set()
 
     def walk(x):
         if isinstance(x, (int, float)) and not isinstance(x, bool):
             nums.add(f"{float(x):.2f}")
+        elif isinstance(x, str):
+            nums.update(extract_numbers(x))
         elif isinstance(x, dict):
-            for v in x.values():
+            for k, v in x.items():
+                walk(k)  # 键名里的数字（如「沪深300」）也纳入
                 walk(v)
         elif isinstance(x, (list, tuple)):
             for v in x:
@@ -98,10 +138,18 @@ def check_number_consistency(output_text: str, data_block: dict) -> dict:
     """
     AC-AI.2 校验：AI 输出中的数字是否都 ∈ 输入数据块数字集合。
     返回：violations（越界数字列表）+ passed 布尔。
+
+    匹配规则：
+      1. 精确匹配（含符号）；
+      2. 绝对值兜底匹配——涨跌方向由上下文「上涨/下跌」承担，
+         输出「下跌 1.32%」应能匹配输入「-1.32」，不算越界。
+    仍报出的 violations 即「数据块之外、且非方向重述」的数字（推导值/真编造），供人工审查。
     """
     out_nums = extract_numbers(output_text)
     in_nums = collect_input_numbers(data_block)
-    violations = sorted(out_nums - in_nums)
+    in_abs = {f"{abs(float(n)):.2f}" for n in in_nums if n.lstrip("-").replace(".", "", 1).isdigit()}
+    violations = sorted(n for n in out_nums
+                        if n not in in_nums and n not in in_abs)
     return {"passed": len(violations) == 0, "violations": violations,
             "output_numbers": sorted(out_nums), "input_numbers": sorted(in_nums)}
 

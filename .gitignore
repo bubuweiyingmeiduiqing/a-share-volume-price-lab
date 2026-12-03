@@ -29,6 +29,12 @@ deploy/workbench/reports/
 *.pkl
 *.tmp
 
+# 密钥/凭证（严禁提交）
+.env
+.env.*
+!.env.example
+
+
 # Local course notes / third-party material (kept out of the repo)
 z 说交易/
 
