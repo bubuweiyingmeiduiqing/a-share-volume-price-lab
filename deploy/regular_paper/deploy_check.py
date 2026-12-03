@@ -63,8 +63,14 @@ def check(runtime_dir) -> dict:
         elif sha256_file(f) != str(digest):
             bad.append(name)
 
-    expected = {Path(x).name for x in (m.get("files") or {})}
-    actual = {p.name for p in rt.glob("*.py")}
+    expected = set(m.get("files") or {})
+    actual = set()
+    for p in rt.rglob("*.py"):
+        rel = p.relative_to(rt)
+        if any(part in ("__pycache__", "state", "cache", "logs", "reports", "out")
+               for part in rel.parts):
+            continue
+        actual.add(str(rel))
     extra = sorted(actual - expected)
 
     return {

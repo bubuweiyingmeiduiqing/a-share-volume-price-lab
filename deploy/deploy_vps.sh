@@ -185,7 +185,13 @@ def sha(p: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-files = {p.name: sha(p) for p in sorted(dst.glob("*.py"))}
+files = {}
+for p in sorted(dst.rglob("*.py")):
+    rel = p.relative_to(dst)
+    if any(part in ("__pycache__", "state", "cache", "logs", "reports", "out")
+           for part in rel.parts):
+        continue
+    files[str(rel)] = sha(p)
 config_files = {}
 for rel in ("config/regular_v1.yaml", "config/regular_CHANGELOG.md"):
     p = dst / rel
