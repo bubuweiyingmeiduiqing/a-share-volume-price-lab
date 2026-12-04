@@ -902,5 +902,67 @@ class BoardStoreTest(unittest.TestCase):
         self.assertIn("A", out)
 
 
+class DailyPctRepairTest(unittest.TestCase):
+    """新浪日线兜底会把切片首日 pct 写成 0；合并时不能覆盖缓存里的正确值。"""
+
+    def test_repair_zero_pct_only_when_price_moved(self):
+        df = pd.DataFrame({
+            "date": ["20261202", "20261203", "20261204", "20261205"],
+            "close": [9.0, 10.0, 11.0, 11.0],
+            "pct": [0.0, 0.0, 10.0, 0.0],
+        })
+        n = dm._repair_zero_pct(df)
+        self.assertEqual(n, 1)                                   # 只有 9→10 这一行
+        self.assertAlmostEqual(float(df["pct"].iloc[1]), 11.1111, places=3)
+        self.assertAlmostEqual(float(df["pct"].iloc[3]), 0.0, places=6)
+
+    def test_daily_merge_keeps_correct_pct(self):
+        with tempfile.TemporaryDirectory() as td:
+            daily_dir = Path(td)
+            cached = pd.DataFrame({
+                "date": ["20261202", "20261203"],
+                "open": [9.0, 9.5], "high": [9.2, 10.0], "low": [8.9, 9.4],
+                "close": [9.0, 10.0], "volume": [1000.0, 1200.0],
+                "amount": [9e7, 1.1e8], "pct": [0.0, 11.1111],
+                "turnover": [1.0, 1.2],
+            })
+            cached.to_pickle(daily_dir / "600410.pkl")
+            # 模拟新浪兜底：切片从 12-03 开始，首行 pct 被算成 0
+            fresh = pd.DataFrame({
+                "date": ["20261203", "20261204"],
+                "open": [9.5, 10.5], "high": [10.0, 11.2], "low": [9.4, 10.4],
+                "close": [10.0, 11.0], "volume": [1200.0, 1300.0],
+                "amount": [1.1e8, 1.2e8], "pct": [0.0, 10.0],
+                "turnover": [1.2, 1.3],
+            })
+            with mock.patch.object(dm, "DAILY_DIR", daily_dir), \
+                    mock.patch("akshare.stock_zh_a_hist",
+                               side_effect=ValueError("eastmoney down")), \
+                    mock.patch.object(dm, "_fetch_sina_daily", return_value=fresh):
+                out = dm.daily("600410", "20261204", need=5)
+        row = out[out["date"] == "20261203"].iloc[0]
+        self.assertAlmostEqual(float(row["pct"]), 11.1111, places=3)
+
+
+class PremarketHeartbeatTest(unittest.TestCase):
+    """盘前无候选时，要区分“门控关闭”和“门控允许但没形态”。"""
+
+    def setUp(self):
+        self.params = load_params()
+        self.acct = {"cash": 1_000_000.0, "positions": []}
+
+    def test_gate_open_without_candidates(self):
+        plan = {"for_date": "20261204", "allow_new": True, "candidates": []}
+        text = rp.heartbeat("20261204", plan, "REPAIR", self.acct, self.params)
+        self.assertIn("门控允许开仓", text)
+        self.assertNotIn("按门控空仓", text)
+        self.assertNotIn("今日不交易（门控不开新仓）", text)
+
+    def test_gate_closed(self):
+        plan = {"for_date": "20261204", "allow_new": False, "candidates": []}
+        text = rp.heartbeat("20261204", plan, "CRASH", self.acct, self.params)
+        self.assertIn("门控不开新仓", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

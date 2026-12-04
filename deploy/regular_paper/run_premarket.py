@@ -95,8 +95,12 @@ def build(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
 
 def heartbeat(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
     eq = pf.equity(acct)
+    allow_new = bool(plan.get("allow_new"))
     L = [f"## {params.rt('push', 'title_prefix', default='常规量价模拟盘')} · 盘前 {dm.dash(date)}", ""]
-    L.append(f"**{STATE_CN.get(reg_state, reg_state)}** → 今日不交易（按门控空仓/无信号）")
+    if allow_new:
+        L.append(f"**{STATE_CN.get(reg_state, reg_state)}** → 门控允许开仓，但今日无符合条件的标的")
+    else:
+        L.append(f"**{STATE_CN.get(reg_state, reg_state)}** → 今日不交易（门控不开新仓）")
     L.append(f"账户 {eq:,.0f}｜持仓 {len(acct['positions'])}/{params.get('portfolio.slots')}")
     L.append("")
     L.append("> 不交易也是仓位。模拟盘，非投资建议。")
@@ -173,7 +177,8 @@ def run(date: str | None, do_push: bool, params,
         if not cands and not params.rt("push", "premarket_heartbeat", default=True):
             print("[info] 无可执行候选且未开心跳，跳过推送")
             return 0
-        tail = f"{len(cands)} 只候选" if cands else "不交易"
+        tail = (f"{len(cands)} 只候选" if cands
+                else ("无候选" if plan.get("allow_new") else "不交易"))
         title = (f"[{params.rt('push', 'title_prefix', default='常规量价模拟盘')}] "
                  f"{dm.dash(date)[5:]} 盘前 "
                  f"{STATE_CN.get(reg_state, reg_state)}·{tail}")

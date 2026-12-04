@@ -382,6 +382,28 @@ def _fetch_sina_daily(code: str, start: str, end: str) -> pd.DataFrame:
     return out
 
 
+def _repair_zero_pct(df: pd.DataFrame, min_move: float = 0.005) -> int:
+    """修复降级数据源写坏的涨跌幅。
+
+    新浪日线没有 pct 列，_fetch_sina_daily 用“本次切片内”的 pct_change 计算，
+    切片首日必然是 0；合并缓存时 keep="last" 又会用这个 0 覆盖掉缓存里原本
+    正确的当日 pct（2026-11-17~12-01 多次发生，例如 600410 在 11-27 涨停
+    却被记成 0）。
+
+    这里只修“pct≈0 但收盘相对前一行确实有变动(>0.5%)”的行；
+    真实平盘（收盘没动）保持 0，不碰有正常 pct 的行。
+    """
+    if df is None or len(df) < 2 or "pct" not in df.columns or "close" not in df.columns:
+        return 0
+    prev = df["close"].shift(1)
+    move = df["close"] / prev - 1
+    bad = (df["pct"].fillna(0.0).abs() < 1e-9) & prev.gt(0) & move.abs().gt(min_move)
+    n = int(bad.sum())
+    if n:
+        df.loc[bad, "pct"] = (move[bad] * 100).round(4)
+    return n
+
+
 def daily(code: str, end: str, need: int = 180) -> pd.DataFrame:
     """
     不复权日线，返回截至 end 的最近 need 根。
@@ -399,6 +421,7 @@ def daily(code: str, end: str, need: int = 180) -> pd.DataFrame:
             cached = None
 
     if cached is not None and len(cached) >= need and str(cached["date"].iloc[-1]) >= end:
+        _repair_zero_pct(cached)
         return cached.tail(need).reset_index(drop=True)
 
     import akshare as ak
@@ -433,6 +456,7 @@ def daily(code: str, end: str, need: int = 180) -> pd.DataFrame:
     else:
         merged = fresh.sort_values("date")
     merged = merged.reset_index(drop=True)
+    _repair_zero_pct(merged)
 
     try:
         with open(p, "wb") as f:
