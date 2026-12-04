@@ -378,6 +378,20 @@ def build_report(date: str, market: dm.MarketData, params, res, acct: dict,
              f"平均单笔 {s['avg_ret']:+.2%}")
     L.append("")
 
+    # 空仓时最容易怀疑“机器没干活”：把本次计算的落点写出来（时间/数据日/扫描量/漏斗）
+    n_c = len(plan.get("candidates", []))
+    gen = plan.get("generated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    calc = (f"**本次计算**：{gen}｜数据日 {dm.dash(market.date)}｜扫描 "
+            f"{plan.get('universe', len(market.bars))} 只｜{n_c} 候选")
+    secs = plan.get("elapsed_sec")
+    if secs:
+        calc += f"｜用时 {secs:.0f}s"
+    L.append(calc)
+    brief = stg.skip_brief(plan)
+    if brief:
+        L.append(f"- 漏斗：{brief}")
+    L.append("")
+
     buys = [x for x in fills if x.get("action") == "买入"]
     sells = [x for x in settle_ev if x.get("action") in ("卖出", "减半")]
     L.append("**今日成交**")
@@ -449,6 +463,7 @@ def build_report(date: str, market: dm.MarketData, params, res, acct: dict,
 def run(date: str | None = None, do_push: bool = True, params=None,
         force: bool = False, market: dm.MarketData | None = None,
         state_dir: Path | None = None, report_dir: Path | None = None) -> int:
+    started = datetime.now()
     params = params or load_params()
     date = market.date if market is not None else dm.latest_trade_date(date)
     state_dir = Path(state_dir or STATE_DIR)
@@ -534,6 +549,9 @@ def run(date: str | None = None, do_push: bool = True, params=None,
     acct["last_run"] = date
     rg.save(reg, reg_path)
     pf.save(acct, acct_path)
+    # 给盘前/看板留“这次计算是什么时候跑的、用了多久”
+    plan["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    plan["elapsed_sec"] = round((datetime.now() - started).total_seconds(), 1)
     save_plan(plan, plan_path)
 
     report = build_report(date, market, params, res, acct, plan, fills, settle_ev, m,

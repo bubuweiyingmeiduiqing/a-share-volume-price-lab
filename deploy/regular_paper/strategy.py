@@ -394,6 +394,34 @@ def build_plan(market: dm.MarketData, regime, params) -> dict:
     return base
 
 
+_SKIP_SHORT = (
+    ("不符合横", "形态不符"),
+    ("历史不足", "新股历史不足"),
+    ("当日涨停", "当日涨停"),
+    ("形态不在", "白名单外"),
+)
+
+
+def skip_brief(plan: dict, limit: int = 5) -> str:
+    """把 build_plan 的 skip_summary 压成一行“算过什么”的证据。
+
+    空仓时日报/盘前用它证明：扫描池跑完了，只是没票通过，不是机器没干活。
+    """
+    raw = plan.get("skip_summary") or {}
+    agg: dict[str, int] = {}
+    for key, n in raw.items():
+        label = str(key)
+        for prefix, short in _SKIP_SHORT:
+            if label.startswith(prefix):
+                label = short
+                break
+        if label.startswith(("放量急跌", "长上影")):
+            label = label.split(" ")[0]
+        agg[label] = agg.get(label, 0) + int(n)
+    top = sorted(agg.items(), key=lambda kv: -kv[1])[:limit]
+    return "、".join(f"{k} {v}" for k, v in top)
+
+
 def plan_lines(plan: dict, params, limit: int = 6) -> list[str]:
     cands = plan.get("candidates", [])
     if not cands:

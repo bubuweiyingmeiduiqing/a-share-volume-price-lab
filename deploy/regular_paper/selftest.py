@@ -445,6 +445,12 @@ class RegularPaperTest(unittest.TestCase):
             self.assertIn("明日计划", report)
             self.assertIn("今日复盘", report)
             self.assertIn("体检", report)
+            self.assertIn("本次计算", report)
+            self.assertIn("扫描", report)
+            self.assertIn("漏斗", report)
+            plan = json.loads((state / "plan.json").read_text(encoding="utf-8"))
+            self.assertIn("generated_at", plan)
+            self.assertIn("elapsed_sec", plan)
             self.assertTrue((state / "plan.json").exists())
 
 
@@ -945,23 +951,48 @@ class DailyPctRepairTest(unittest.TestCase):
 
 
 class PremarketHeartbeatTest(unittest.TestCase):
-    """盘前无候选时，要区分“门控关闭”和“门控允许但没形态”。"""
+    """盘前无候选时，要区分“门控关闭”和“门控允许但没形态”，并带上计算落点。"""
 
     def setUp(self):
         self.params = load_params()
         self.acct = {"cash": 1_000_000.0, "positions": []}
+        self.plan = {
+            "date": "20261203", "for_date": "20261204", "allow_new": True,
+            "candidates": [], "universe": 300,
+            "generated_at": "2026-12-03 16:59:56", "elapsed_sec": 121.0,
+            "skip_summary": {"不买竖": 211, "不符合横/坑/小涨任一形态": 75,
+                             "当日涨停（不买竖）": 8, "历史不足（88 < 120）": 5,
+                             "形态不在当前状态白名单": 1},
+        }
 
     def test_gate_open_without_candidates(self):
-        plan = {"for_date": "20261204", "allow_new": True, "candidates": []}
-        text = rp.heartbeat("20261204", plan, "REPAIR", self.acct, self.params)
+        text = rp.heartbeat("20261204", self.plan, "REPAIR", self.acct, self.params)
         self.assertIn("门控允许开仓", text)
         self.assertNotIn("按门控空仓", text)
         self.assertNotIn("今日不交易（门控不开新仓）", text)
+        self.assertIn("本次计算", text)
+        self.assertIn("2026-12-03 16:59:56", text)
+        self.assertIn("300 只", text)
+        self.assertIn("漏斗", text)
 
     def test_gate_closed(self):
-        plan = {"for_date": "20261204", "allow_new": False, "candidates": []}
+        plan = dict(self.plan, allow_new=False)
         text = rp.heartbeat("20261204", plan, "CRASH", self.acct, self.params)
         self.assertIn("门控不开新仓", text)
+
+    def test_load_plan_fills_generated_at_from_mtime(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "plan.json"
+            p.write_text('{"for_date": "20261204", "candidates": []}', encoding="utf-8")
+            plan = rp.load_plan(p)
+        self.assertIn("generated_at", plan)
+
+    def test_skip_brief_merges_and_shortens(self):
+        brief = stg.skip_brief(self.plan)
+        self.assertIn("不买竖 211", brief)
+        self.assertIn("形态不符 75", brief)
+        self.assertIn("新股历史不足 5", brief)   # 5 条“历史不足（…）”合并成一条
+        self.assertIn("白名单外 1", brief)
 
 
 if __name__ == "__main__":

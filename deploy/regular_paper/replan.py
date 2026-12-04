@@ -17,6 +17,7 @@ import argparse
 import json
 import sys
 import traceback
+from datetime import datetime
 from pathlib import Path
 
 import data as dm
@@ -54,6 +55,7 @@ def main() -> int:
         plan = stg.build_plan(market, res, params)
         plan["for_date"] = dm.next_trade_date(date)
         plan["replanned_at"] = date
+        plan["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         plan["replan_note"] = "参数/规则变更后重算，未推送"
 
         path = STATE_DIR / "plan.json"

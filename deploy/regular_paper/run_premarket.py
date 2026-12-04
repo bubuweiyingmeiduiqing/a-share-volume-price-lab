@@ -25,6 +25,7 @@ import portfolio as pf
 import push as pusher
 import regime as rg
 import review as rev
+import strategy as stg
 from config import (
     REPORT_DIR, STATE_CN, STATE_DIR, eng_label, load_params,
 )
@@ -33,7 +34,12 @@ from config import (
 def load_plan(path) -> dict:
     if path.exists():
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            plan = json.loads(path.read_text(encoding="utf-8"))
+            if not plan.get("generated_at"):
+                # 老版本写出的 plan 没有时间戳，用文件 mtime 兜底，盘前照样能显示
+                plan["generated_at"] = dt.datetime.fromtimestamp(
+                    path.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+            return plan
         except Exception:
             pass
     return {}
@@ -102,6 +108,16 @@ def heartbeat(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
     else:
         L.append(f"**{STATE_CN.get(reg_state, reg_state)}** → 今日不交易（门控不开新仓）")
     L.append(f"账户 {eq:,.0f}｜持仓 {len(acct['positions'])}/{params.get('portfolio.slots')}")
+    # 空仓时最容易怀疑“机器没跑”：带上这次计算的时间、数据日、扫描量与漏斗
+    data_date = dm.dash(plan["date"]) if plan.get("date") else "未记录"
+    gen = plan.get("generated_at")
+    gen_txt = f"计划 {gen} 生成｜" if gen else "计划生成时间未记录｜"
+    L.append(f"本次计算：盘前 {dt.datetime.now():%m-%d %H:%M:%S}｜{gen_txt}"
+             f"数据 {data_date}｜池 {plan.get('universe', 0)} 只 → "
+             f"{len(plan.get('candidates', []))} 候选")
+    brief = stg.skip_brief(plan)
+    if brief:
+        L.append(f"漏斗：{brief}")
     L.append("")
     L.append("> 不交易也是仓位。模拟盘，非投资建议。")
     return "\n".join(L)
