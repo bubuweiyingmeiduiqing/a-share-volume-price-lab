@@ -18,6 +18,7 @@ L2/L3/L4：选股 + 评分 + 次日开盘条件单。
 from __future__ import annotations
 
 from collections import Counter
+import re
 
 import pandas as pd
 
@@ -326,7 +327,83 @@ def analyze_stock(code: str, df: pd.DataFrame, meta: dict, market_date: str,
     return cand, None
 
 
-def build_plan(market: dm.MarketData, regime, params) -> dict:
+def industry_key(label) -> str:
+    # Group by CSRC code even when the descriptive suffix changes.
+    match = re.match(r"^([A-S]\d{2})(?!\d)", str(label).strip())
+    return match[1] if match else ""
+
+
+def industry_counts(positions, plan: dict) -> Counter:
+    saved = plan.get("held_industries", {})
+    return Counter(industry_key(saved.get(p["code"], p.get("industry"))) for p in positions)
+
+
+def industry_block(candidate: dict, counts: Counter, limit: int) -> str:
+    key = industry_key(candidate.get("industry"))
+    if not key:
+        return "行业待核"
+    if counts[key] >= limit:
+        return "同行业名额已满"
+    # An unclassified position could belong to the candidate's industry.
+    if counts[key] + counts[""] >= limit:
+        return "已有持仓行业待核，无法确认剩余名额"
+    return ""
+
+
+def industry_decisions(candidates, positions, plan, params):
+    """Reserve places in rank order before using any opening quotes."""
+    counts = industry_counts(positions, plan)
+    held = {p["code"] for p in positions}
+    limit = int(params.get("portfolio.theme_cap"))
+    plan_limit = int(params.get("selection.max_per_industry"))
+    max_candidates = int(params.get("selection.max_candidates"))
+    planned = Counter()
+    reserved = 0
+    for candidate in candidates:
+        code = candidate["code"]
+        key = industry_key(candidate.get("industry"))
+        why = industry_block(candidate, counts, limit)
+        if code in held:
+            why = "已在持仓或计划中"
+        elif not why and planned[key] >= plan_limit:
+            why = "同行业计划数已满"
+        elif not why and reserved >= max_candidates:
+            why = "计划候选已满"
+        if not why:
+            held.add(code)
+            planned[key] += 1
+            counts[key] += 1
+            reserved += 1
+        yield candidate, why
+
+
+def screen_industries(candidates, positions, plan, params):
+    selected, rejected = [], []
+    for candidate, why in industry_decisions(candidates, positions, plan, params):
+        if why:
+            rejected.append({"code": candidate["code"], "name": candidate.get("name", ""),
+                             "industry": candidate.get("industry"), "why": why})
+        else:
+            selected.append(candidate)
+    return selected, rejected
+
+
+def industry_brief(plan, params):
+    limit = int(params.get("portfolio.theme_cap"))
+    date = plan.get("industry_date")
+    lines = [f"同行业最多持有 {limit} 只，已有持仓也占名额。"]
+    if date:
+        lines.append(f"行业分类更新于 {dm.dash(date)}，已核对 {plan['industry_covered']}/{plan['universe']} 只。")
+    elif "industry_date" in plan and not plan.get("industry_covered"):
+        lines.append("行业资料缺失，暂停新增模拟买入。")
+    skipped = plan.get("industry_skipped") or []
+    if skipped:
+        first = skipped[0]
+        lines.append(f"另有 {len(skipped)} 只未纳入计划，如{first['name']}（{first['why']}）。")
+    return " ".join(lines)
+
+
+def build_plan(market: dm.MarketData, regime, params, positions=()) -> dict:
     """T 日收盘生成 T+1 条件单。"""
     base = {
         "date": market.date,
@@ -343,6 +420,14 @@ def build_plan(market: dm.MarketData, regime, params) -> dict:
         "candidates": [],
         "skipped": [],
         "skip_summary": {},
+        "industry_date": market.industry_date,
+        "industry_source": "BaoStock/证监会行业分类" if market.industry_date else "",
+        "industry_covered": sum(bool(industry_key(market.meta.get(code, {}).get("industry")))
+                                for code in market.bars),
+        "held_industries": {
+            p["code"]: market.industries.get(p["code"], "未分类") if market.industry_date
+            else p.get("industry", "未分类") for p in positions
+        },
     }
     if not regime.allow_new:
         base["skip_summary"] = {"状态不允许开新仓": len(market.bars)}
@@ -375,22 +460,12 @@ def build_plan(market: dm.MarketData, regime, params) -> dict:
 
     cands.sort(key=lambda c: (-c["score"], -SETUP_PRIORITY.get(c["setup"], 0),
                               -float(c.get("metrics", {}).get("vol_ratio", 0))))
-    # 同行业最多 2 只进入计划（"未分类"不限制，否则全市场都会被当成一个行业）
-    picked: list[dict] = []
-    per_ind: Counter = Counter()
-    ind_cap = int(params.get("selection.max_per_industry"))
-    for c in cands:
-        if c["industry"] != "未分类" and per_ind[c["industry"]] >= ind_cap:
-            reasons["同行业计划数已满"] += 1
-            continue
-        picked.append(c)
-        per_ind[c["industry"]] += 1
-        if len(picked) >= int(params.get("selection.max_candidates")):
-            break
-
+    picked, rejected = screen_industries(cands, positions, base, params)
+    reasons.update(r["why"] for r in rejected)
+    base["industry_skipped"] = rejected
     base["candidates"] = picked
     base["skipped"] = skipped
-    base["skip_summary"] = dict(reasons.most_common(10))
+    base["skip_summary"] = dict(reasons.most_common())
     return base
 
 
@@ -419,6 +494,9 @@ def skip_brief(plan: dict, limit: int = 5) -> str:
             label = label.split(" ")[0]
         agg[label] = agg.get(label, 0) + int(n)
     top = sorted(agg.items(), key=lambda kv: -kv[1])[:limit]
+    other = sum(agg.values()) - sum(n for _, n in top)
+    if other:
+        top.append(("其他", other))
     return "、".join(f"{k} {v}" for k, v in top)
 
 

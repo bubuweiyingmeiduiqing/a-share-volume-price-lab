@@ -28,6 +28,7 @@ from pathlib import Path
 import pandas as pd
 
 import indicators as ind
+from industry import load_industries
 from config import CACHE_DIR
 
 warnings.filterwarnings("ignore")
@@ -807,6 +808,8 @@ class MarketData:
     bars: dict[str, pd.DataFrame] = field(default_factory=dict)
     meta: dict[str, dict] = field(default_factory=dict)
     source: str = "akshare"
+    industry_date: str = ""
+    industries: dict[str, str] = field(default_factory=dict)
 
     def bar(self, code: str) -> pd.Series | None:
         df = self.bars.get(code)
@@ -952,7 +955,7 @@ def load_market(date: str | None, params) -> MarketData:
             r = next((x for x in cand if x["code"] == code), {})
             meta[code] = {
                 "name": r.get("name", ""),
-                "industry": r.get("industry") or "未分类",
+                "industry": "未分类",
                 "float_mv": r.get("float_mv", 0.0),
                 "amount": r.get("amount", 0.0),
                 "turnover": r.get("turnover", 0.0),
@@ -1004,5 +1007,10 @@ def load_market(date: str | None, params) -> MarketData:
     if appended:
         print(f"[info] 用当日快照补齐 {appended} 只个股 K 线")
 
+    # Use one dated taxonomy for the scan and holdings outside the scan universe.
+    industry_date, industries = load_industries(date, CACHE_DIR)
+    for code, row in meta.items():
+        row["industry"] = industries.get(code, "未分类")
     return MarketData(date=date, benchmark=str(params.get("timing.index_symbol")),
-                      index=idx, bars=bars, meta=meta, source="akshare")
+                      index=idx, bars=bars, meta=meta, source="akshare",
+                      industry_date=industry_date, industries=industries)

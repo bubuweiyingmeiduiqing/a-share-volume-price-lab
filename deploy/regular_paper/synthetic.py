@@ -94,7 +94,7 @@ def demo_market(params=None) -> dm.MarketData:
     v[100:155] = 1_050_000.0
     v[155:] = [760_000, 780_000, 790_000, 810_000, 830_000]
     bars["600001"] = _frame(dates, c, v)
-    meta["600001"] = {"name": "横盘小涨", "industry": "行业A", "float_mv": 8e9, "amount": 2e8}
+    meta["600001"] = {"name": "横盘小涨", "industry": "I65模拟行业A", "float_mv": 8e9, "amount": 2e8}
 
     # 2) 深坑：急涨后缩量回撤 27%，再站上 MA5
     c = np.empty(n)
@@ -108,7 +108,7 @@ def demo_market(params=None) -> dm.MarketData:
     v[151:158] = 700_000.0
     v[158:] = [1_400_000, 1_600_000]
     bars["600002"] = _frame(dates, c, v)
-    meta["600002"] = {"name": "深坑反转", "industry": "行业B", "float_mv": 9e9, "amount": 2e8}
+    meta["600002"] = {"name": "深坑反转", "industry": "F51模拟行业B", "float_mv": 9e9, "amount": 2e8}
 
     # 3) 竖：最后 5 天 +25%，必须排除
     c = np.full(n, 10.0)
@@ -116,7 +116,7 @@ def demo_market(params=None) -> dm.MarketData:
         c[i] = c[i - 1] * 1.05
     c += _noise(rng, n, 0.01)
     bars["600003"] = _frame(dates, c, np.full(n, 2_000_000.0))
-    meta["600003"] = {"name": "加速竖", "industry": "行业C", "float_mv": 7e9, "amount": 3e8}
+    meta["600003"] = {"name": "加速竖", "industry": "J66模拟行业C", "float_mv": 7e9, "amount": 3e8}
 
     # 4) 无量急跌：持仓不卖
     c = 10.0 * np.exp(np.linspace(0, 0.405, n))
@@ -124,7 +124,7 @@ def demo_market(params=None) -> dm.MarketData:
     v = np.linspace(1_000_000, 1_600_000, n)
     v[-1] = v[-2] * 0.50
     bars["600004"] = _frame(dates, c, v)
-    meta["600004"] = {"name": "无量洗盘", "industry": "行业D", "float_mv": 7e9, "amount": 1.8e8}
+    meta["600004"] = {"name": "无量洗盘", "industry": "C36模拟行业D", "float_mv": 7e9, "amount": 1.8e8}
 
     # 5) 放量急跌：持仓清仓
     c = 10.0 * np.exp(np.linspace(0, 0.405, n))
@@ -132,7 +132,7 @@ def demo_market(params=None) -> dm.MarketData:
     v = np.linspace(1_000_000, 1_600_000, n)
     v[-1] = v[-2] * 2.20
     bars["600005"] = _frame(dates, c, v)
-    meta["600005"] = {"name": "放量急跌", "industry": "行业E", "float_mv": 7e9, "amount": 2.2e8}
+    meta["600005"] = {"name": "放量急跌", "industry": "C39模拟行业E", "float_mv": 7e9, "amount": 2.2e8}
 
     # 6) 连续大涨：持仓清仓
     c = 10.0 * np.exp(np.linspace(0, 0.26, n - 10))
@@ -141,7 +141,7 @@ def demo_market(params=None) -> dm.MarketData:
     v = np.linspace(1_000_000, 2_000_000, n)
     v[-5:] *= 1.6
     bars["600006"] = _frame(dates, c[:n], v[:n])
-    meta["600006"] = {"name": "连续大涨", "industry": "行业F", "float_mv": 8e9, "amount": 3e8}
+    meta["600006"] = {"name": "连续大涨", "industry": "D44模拟行业F", "float_mv": 8e9, "amount": 3e8}
 
     # 7) 冲高回落：长上影 + 放量，持仓减半
     c = 10.0 * np.exp(np.linspace(0, 0.37, n))
@@ -164,7 +164,7 @@ def demo_market(params=None) -> dm.MarketData:
     f["volume"] = v2
     f["amount"] = f["volume"] * f["close"] * 100
     bars["600007"] = f
-    meta["600007"] = {"name": "冲高回落", "industry": "行业G", "float_mv": 8e9, "amount": 2.5e8}
+    meta["600007"] = {"name": "冲高回落", "industry": "K70模拟行业G", "float_mv": 8e9, "amount": 2.5e8}
 
     # 8) 纯横盘（不做小涨叠加）
     c = np.empty(n)
@@ -175,7 +175,7 @@ def demo_market(params=None) -> dm.MarketData:
     v[-20:-5] *= 0.85
     v[-5:] *= 0.55
     bars["600008"] = _frame(dates, c, v)
-    meta["600008"] = {"name": "纯横盘", "industry": "行业A", "float_mv": 8e9, "amount": 1.5e8}
+    meta["600008"] = {"name": "纯横盘", "industry": "I65模拟行业A", "float_mv": 8e9, "amount": 1.5e8}
 
     return dm.MarketData(date=END, benchmark="000300", index=index,
                          bars=bars, meta=meta, source="synthetic")

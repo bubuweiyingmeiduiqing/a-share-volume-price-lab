@@ -58,10 +58,11 @@ def build(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
              f"参数 {params.profile} #{params.digest}")
     L.append("")
 
+    L.append(stg.industry_brief(plan, params))
     if cands:
         L.append("**今日可买**（开盘价触发，不追高）")
         for c in cands[:6]:
-            L.append(f"- **{c['code']} {c['name']}**（{eng_label(c['setup'])} · 评分 {c['score']:.0f}）")
+            L.append(f"- **{c['code']} {c['name']}**（{c['industry']} · {eng_label(c['setup'])} · 评分 {c['score']:.0f}）")
             L.append(f"  开盘 {c['gap_min']:+.1%} ~ {c['gap_max']:+.1%} 买入；"
                      f"止损 {c['stop']:.2f}；目标 {c['target_weight']:.0%} 仓")
             if c.get("reasons"):
@@ -103,11 +104,14 @@ def heartbeat(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
     eq = pf.equity(acct)
     allow_new = bool(plan.get("allow_new"))
     L = [f"## {params.rt('push', 'title_prefix', default='常规量价模拟盘')} · 盘前 {dm.dash(date)}", ""]
-    if allow_new:
+    if allow_new and plan.get("industry_skipped"):
+        L.append(f"**{STATE_CN.get(reg_state, reg_state)}** → 核对行业和已有持仓后，今日没有新增买入计划。")
+    elif allow_new:
         L.append(f"**{STATE_CN.get(reg_state, reg_state)}** → 门控允许开仓，但今日无符合条件的标的")
     else:
         L.append(f"**{STATE_CN.get(reg_state, reg_state)}** → 今日不交易（门控不开新仓）")
     L.append(f"账户 {eq:,.0f}｜持仓 {len(acct['positions'])}/{params.get('portfolio.slots')}")
+    L.append(stg.industry_brief(plan, params))
     # 空仓时最容易怀疑“机器没跑”：带上这次计算的时间、数据日、扫描量与漏斗
     data_date = dm.dash(plan["date"]) if plan.get("date") else "未记录"
     gen = plan.get("generated_at")
@@ -178,7 +182,8 @@ def run(date: str | None, do_push: bool, params,
 
     reg = rg.load(state_dir / "regime.json")
     reg_state = reg.get("current") or plan.get("state") or "COLD"
-    cands = plan.get("candidates", [])
+    cands, blocked = stg.screen_industries(plan.get("candidates", []), acct["positions"], plan, params)
+    plan = dict(plan, candidates=cands, industry_skipped=plan.get("industry_skipped", []) + blocked)
 
     text = build(date, plan, reg_state, acct, params) if cands else heartbeat(
         date, plan, reg_state, acct, params)

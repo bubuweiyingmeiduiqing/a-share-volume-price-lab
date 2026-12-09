@@ -758,7 +758,7 @@ parameters:
     sensitivity: medium
     group: selection
     aphorism: "组合"
-    note: "单日计划中同行业最多保留几只。行业未知时不做限制。"
+    note: "单日计划中同行业最多保留几只。行业待核的候选暂不纳入。"
 
   selection.min_score:
     value: 60
@@ -1243,7 +1243,7 @@ parameters:
     sensitivity: medium
     group: portfolio
     aphorism: "组合"
-    note: "同行业最多持仓数。数据源无行业时退化为不限制。"
+    note: "同行业最多持仓数。已有持仓占用名额，行业未知的持仓按可能属于同业计。"
 
   portfolio.daily_loss:
     value: 0.03

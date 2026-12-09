@@ -950,6 +950,69 @@ class DailyPctRepairTest(unittest.TestCase):
         self.assertAlmostEqual(float(row["pct"]), 11.1111, places=3)
 
 
+class IndustryLimitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.params = load_params(profile="balanced")
+
+    def setUp(self):
+        self.candidates = [
+            {"code": code, "name": code, "industry": label, "score": 80 - i,
+             "gap_min": -0.03, "gap_max": 0.02, "stop": 9.5, "target_weight": 0.1,
+             "setup": "PLATFORM_SMALL_RISE"}
+            for i, (code, label) in enumerate([
+                ("600001", "J66货币金融服务"), ("600002", "J66货币金融服务"),
+                ("600003", "J66 货币金融服务"), ("600004", "I65软件和信息技术服务业"),
+            ])
+        ]
+        self.plan = {"date": "20261112", "for_date": "20261113", "allow_new": True,
+                     "state": "REPAIR", "cap": 0.5, "candidates": self.candidates}
+
+    def test_existing_positions_and_plan_share_limit(self):
+        positions = [{"code": "600011", "industry": "未分类"}]
+        self.plan["held_industries"] = {"600011": "J66货币金融服务"}
+        picked, skipped = stg.screen_industries(self.candidates, positions, self.plan, self.params)
+        self.assertEqual([c["code"] for c in picked], ["600001", "600004"])
+        self.assertEqual([r["code"] for r in skipped], ["600002", "600003"])
+        self.assertEqual(positions[0]["industry"], "未分类")
+
+    def test_unknowns_never_exempt_candidates_from_limit(self):
+        for label in (None, "", "未分类", "nan", "--", "银行"):
+            with self.subTest(label=label):
+                candidates = [dict(self.candidates[0], industry=label), *self.candidates[1:]]
+                picked, skipped = stg.screen_industries(
+                    candidates, [{"code": "600010", "industry": label}], self.plan, self.params)
+                self.assertEqual([c["code"] for c in picked], ["600002", "600004"])
+                self.assertEqual(skipped[0]["why"], "行业待核")
+
+    def test_buy_checks_original_order_and_actual_fills_again(self):
+        market = mock.Mock(date="20261113")
+        market.prev_close.return_value = 10.0
+        market.bar.return_value = {"open": 10.0}
+        with tempfile.TemporaryDirectory() as tmp:
+            account = pf.load(self.params, Path(tmp) / "account.json")
+            events = rd.execute_plan(account, self.plan, market.date, market, self.params)
+            self.assertEqual([p["code"] for p in account["positions"]],
+                             ["600001", "600002", "600004"])
+            self.assertEqual(events[2]["reason"], "同行业名额已满")
+            self.assertEqual(market.bar.call_count, 3)
+            self.plan["candidates"] = [dict(self.candidates[2], industry="未分类")]
+            before = copy.deepcopy(account)
+            events = rd.execute_plan(account, self.plan, market.date, market, self.params)
+            self.assertEqual(events[0]["reason"], "行业待核")
+            self.assertEqual(account, before)
+
+    def test_missed_open_does_not_reinstate_a_removed_candidate(self):
+        market = mock.Mock(date="20261113")
+        market.prev_close.return_value = 10.0
+        market.bar.side_effect = lambda code: {"open": 10.5 if code == "600001" else 10.0}
+        with tempfile.TemporaryDirectory() as tmp:
+            account = pf.load(self.params, Path(tmp) / "account.json")
+            events = rd.execute_plan(account, self.plan, market.date, market, self.params)
+        self.assertEqual([p["code"] for p in account["positions"]], ["600002", "600004"])
+        self.assertEqual(events[2]["reason"], "同行业名额已满")
+
+
 class PremarketHeartbeatTest(unittest.TestCase):
     """盘前无候选时，要区分“门控关闭”和“门控允许但没形态”，并带上计算落点。"""
 

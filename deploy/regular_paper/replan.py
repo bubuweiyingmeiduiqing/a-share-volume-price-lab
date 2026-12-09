@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 import data as dm
+import portfolio as pf
 import regime as rg
 import strategy as stg
 from config import REPORT_DIR, STATE_DIR, load_params, eng_label
@@ -52,7 +53,10 @@ def main() -> int:
                     break
         res = rg.evaluate(market, params, prev_state, dwell)
 
-        plan = stg.build_plan(market, res, params)
+        account = pf.load(params, STATE_DIR / "account.json")
+        if account.get("last_run") and account["last_run"] > date:
+            raise ValueError("当前持仓晚于计划日，请使用对应日期的模拟账副本")
+        plan = stg.build_plan(market, res, params, account["positions"])
         plan["for_date"] = dm.next_trade_date(date)
         plan["replanned_at"] = date
         plan["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

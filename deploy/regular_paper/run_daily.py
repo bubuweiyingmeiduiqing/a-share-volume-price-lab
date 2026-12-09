@@ -90,10 +90,14 @@ def execute_plan(acct: dict, plan: dict, date: str, market: dm.MarketData,
         out.append({"action": "整体跳过", "reason": why})
         return out
 
-    held = {p["code"] for p in acct["positions"]}
     cap = float(plan.get("cap", 0.0))
 
-    for c in plan.get("candidates", []):
+    decisions = stg.industry_decisions(plan.get("candidates", []), acct["positions"], plan, params)
+    for c, excluded in decisions:
+        if excluded:
+            out.append({"action": "跳过", "code": c["code"], "name": c["name"],
+                        "reason": excluded})
+            continue
         if len(acct["positions"]) >= int(params.get("portfolio.slots")):
             out.append({"action": "跳过", "code": c["code"], "name": c["name"],
                         "reason": "槽位已满"})
@@ -104,14 +108,12 @@ def execute_plan(acct: dict, plan: dict, date: str, market: dm.MarketData,
                 out.append({"action": "跳过", "code": c["code"], "name": c["name"],
                             "reason": f"冰点深坑例外最多 {cold_cap} 只"})
                 continue
-        if c["code"] in held:
+        counts = stg.industry_counts(acct["positions"], plan)
+        reason = stg.industry_block(c, counts, int(params.get("portfolio.theme_cap")))
+        if reason:
+            out.append({"action": "跳过", "code": c["code"], "name": c["name"],
+                        "reason": reason})
             continue
-        if c.get("industry") and c["industry"] != "未分类":
-            same = sum(1 for p in acct["positions"] if p.get("industry") == c["industry"])
-            if same >= int(params.get("portfolio.theme_cap")):
-                out.append({"action": "跳过", "code": c["code"], "name": c["name"],
-                            "reason": f"同行业已持 {same} 只"})
-                continue
 
         bar = market.bar(c["code"])
         if bar is None:
@@ -432,6 +434,7 @@ def build_report(date: str, market: dm.MarketData, params, res, acct: dict,
     L.append(f"**明日计划**（{dm.dash(plan.get('for_date')) if plan.get('for_date') else '待定'}）")
     L.append(f"当前状态「{res.state_cn}」→ "
              f"{'可开仓：' + '、'.join(SETUP_CN.get(x, x) for x in res.allowed_setups) if res.allow_new else '不开新仓'}")
+    L.append(stg.industry_brief(plan, params))
     L.extend(stg.plan_lines(plan, params, limit=6))
     L.append("")
 
@@ -510,7 +513,7 @@ def run(date: str | None = None, do_push: bool = True, params=None,
 
     # 5) 明日计划
     nxt = _next_date(date)
-    plan = stg.build_plan(market, res, params)
+    plan = stg.build_plan(market, res, params, acct["positions"])
     plan["for_date"] = nxt
 
     # 5b) 收盘研究看板：先落库/出网页，再把链接写进日报与推送
