@@ -1,0 +1,132 @@
+"""Offline regression tests for the parallel book."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import pandas as pd
+
+import beta
+import config
+import data
+import portfolio as pf
+import regime
+import synthetic
+
+
+class BetaTest(unittest.TestCase):
+    def setUp(self):
+        self.p = config.load_params(profile="balanced")
+        self.m = synthetic.demo_market(self.p)
+        self.r = regime.evaluate(self.m, self.p, None, 0)
+        self.book = beta.step(None, self.m, self.r, self.p, "20261109")
+        self.a = self.book["account"]
+        self.plan = self.book["plan"]
+        self.order = self.plan["buys"][0]
+        self.code = self.order["code"]
+        cal = patch.object(data, "_CAL", ["20261106","20261109","20261110","20261111"])
+        cal.start()
+        self.addCleanup(cal.stop)
+
+    def bar(self, date, price, low=None):
+        self.m.date = date
+        df = self.m.bars[self.code]
+        row = dict(df.iloc[-1], date=date, open=price, high=price, low=low or price, close=price)
+        self.m.bars[self.code] = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+
+    def buy(self):
+        self.bar("20261109", self.order["limit"] - .01)
+        beta.execute(self.a, self.plan, self.m, self.p)
+        return self.a["positions"][0]
+
+    def test_b1_precommitted_risk(self):
+        self.assertEqual(self.order["lane"], "B1")
+        p = self.buy()
+        self.assertEqual(p["shares"], self.order["shares"])
+        self.assertLessEqual(p["entry_price"], self.order["limit"])
+        self.assertLessEqual(p["risk_amount"], self.a["initial"]*.005)
+        beta.check(self.a)
+
+    def test_no_retroactive_gap_filter(self):
+        self.bar("20261109", 14.4)
+        b = beta.step(self.book, self.m, self.r, self.p, "20261110")
+        self.assertEqual(len(self.a["positions"]), 1)
+        self.assertIn("exit", self.a["positions"][0])
+        self.assertFalse(self.a["trades"])
+        self.bar("20261110", 14.)
+        beta.execute(self.a, b["plan"], self.m, self.p)
+        self.assertEqual(self.a["trades"][0]["date"], "20261110")
+        beta.check(self.a)
+
+    def test_unfilled_limit(self):
+        self.bar("20261109", self.order["limit"])
+        beta.execute(self.a, self.plan, self.m, self.p)
+        self.assertFalse(self.a["positions"])
+
+    def test_close_signal_waits_and_limit_down_rolls(self):
+        p = self.buy()
+        self.bar("20261110", 14.5)
+        pf.settle(self.a, self.m.date, self.m, self.r, self.p, on_exit=beta.defer)
+        self.assertIn("exit", p)
+        self.assertFalse(self.a["trades"])
+        self.bar("20261111", 13.05)
+        beta.execute(self.a, {}, self.m, self.p)
+        self.assertFalse(self.a["trades"])
+        self.bar("20261112", 13.5)
+        beta.execute(self.a, {}, self.m, self.p)
+        self.assertEqual(self.a["trades"][0]["date"], "20261112")
+        beta.check(self.a)
+
+    def test_b2_first_touch(self):
+        d = pd.DataFrame({"close":[10+i*.02 for i in range(80)], "volume":[100.]*80})
+        d["high"], d["low"] = d.close + .01, d.close - .01
+        d.loc[78, ["close","high","volume"]] = [12.,12.1,180.]
+        d.loc[79, ["low","close","volume"]] = [11.6,11.8,70.]
+        c = dict(code="x", setup="PLATFORM")
+        self.assertTrue(beta.confirm(c,d,{"x":90}))
+        self.assertEqual(c["lane"],"B2")
+        self.assertFalse(beta.confirm(c,d,{"x":50}))
+        d.loc[80] = d.loc[79]
+        self.assertFalse(beta.confirm(c,d,{"x":90}))
+
+    def test_cash_and_partial(self):
+        p = self.buy()
+        pf.sell(self.a,p,17.,"20261110","partial",self.p,100)
+        self.assertEqual(pf.stats(self.a)["n_trades"],0)
+        pf.sell(self.a,p,18.,"20261111","rest",self.p)
+        beta.check(self.a)
+        self.assertEqual(pf.stats(self.a)["n_trades"],1)
+        self.assertEqual(pf.stats(self.a)["profit_factor"],float("inf"))
+        self.a["cash"] += 10
+        with self.assertRaises(ValueError):
+            beta.check(self.a)
+
+    def test_cooldown(self):
+        self.a["cash"] *= .87
+        self.a["equity_history"] = [dict(equity=self.a["cash"],ret=0.)]
+        self.assertAlmostEqual(pf.stats(self.a)["max_dd"],.13)
+        self.assertEqual([beta.throttle(self.a,self.p) for _ in range(6)], [0]*5+[.25])
+
+    def test_book_isolation_and_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def close():
+                return beta.close(root,root/"reports",self.m,self.r,self.p,"20261109")
+            self.assertEqual(close(),close())
+            self.assertIn("B1",beta.preview(root,"20261109"))
+            self.assertNotIn(self.code,beta.preview(root,"20261110"))
+            self.assertFalse((root/"account.json").exists())
+            self.assertTrue((root/"reports"/"beta"/(self.m.date+".md")).exists())
+            path = root/"beta"/"book.json"
+            obj = json.loads(path.read_bytes())
+            obj["book"]["account"]["cash"] += 1
+            path.write_text(json.dumps(obj))
+            with self.assertRaises(ValueError):
+                close()
+            path.unlink()
+            with self.assertRaises(ValueError):
+                close()
+            path.write_text("{")
+            with self.assertRaises(ValueError):
+                pf.load(self.p,path)

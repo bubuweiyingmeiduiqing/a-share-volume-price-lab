@@ -14,11 +14,9 @@
 | 位置 | 作用 |
 |---|---|
 | `deploy/regular_paper/` | 常规量价模拟盘源码（仓库内） |
-| `deploy/daban_paper/` | 打板模拟盘源码（仓库内） |
 | `deploy/deploy_vps.sh` | 唯一部署入口（在 VPS 的仓库 clone 里运行） |
 | `~/a-share-volume-price-lab/` | VPS 上的仓库 clone，只做部署源，不跑业务 |
 | `~/regular_paper/` | 常规版运行目录（代码 + state/cache/logs/reports） |
-| `~/daban_paper/` | 打板版运行目录（代码 + state/cache/logs/reports） |
 | `~/regular_paper/state/deploy_manifest.json` | 最近一次部署的 commit 与文件 sha256 |
 | `~/deploy-backups/` | 每次部署前的代码备份 |
 
@@ -114,7 +112,6 @@ cd ~/a-share-volume-price-lab
 部署清单写入后，以下位置会校验“运行代码 = 清单”：
 
 - `python3 ~/regular_paper/status.py`：打印部署 commit 与清单状态；
-- `python3 ~/regular_paper/deploy_check.py ~/daban_paper`：单独校验打板版；
 - `python3 ~/regular_paper/watchdog.py`：17:10 体检时若发现
   `code_drift` / `no_manifest`，会推送告警；
 - 清单缺失、文件被改、出现清单外的 `.py`，都算不一致。
@@ -140,7 +137,7 @@ VPS 不再依赖“某人记得去 ssh 部署”，而是一个幂等的同步�
 45 15 * * 1-5 cd /home/ubuntu/a-share-volume-price-lab && /usr/bin/flock -n -E 75 /home/ubuntu/.local/state/kai/locks/deploy-sync.lock /usr/bin/timeout -k 15s 20m /usr/bin/bash deploy/sync_from_github.sh >> /home/ubuntu/deploy-sync.log 2>&1
 ```
 
-- 08:45 保证 09:15 盘前跑的是 GitHub 最新代码；15:45 保证 16:10 / 16:20 收盘跑的是同一份；
+- 08:45 保证 09:15 盘前跑的是 GitHub 最新代码；15:45 保证 16:20 收盘跑的是同一份；
 - 同步失败（网络、自检不过、import 检查失败）只写日志并保留旧代码，不会半途覆盖；
 - `deploy_vps.sh` 里的 `selftest.py` 是硬门槛：自检不过就不会 rsync；
 - 运行目录的清单 commit 与 `origin/main` 不一致时，`status.py` / `watchdog.py` 会暴露出来。
@@ -163,7 +160,6 @@ VPS 不再依赖“某人记得去 ssh 部署”，而是一个幂等的同步�
 
 - 仓库 `main` 分支为唯一来源；
 - 常规版：`~/regular_paper`，由 `deploy_vps.sh --app regular` 部署；
-- 打板版：`~/daban_paper`，由 `deploy_vps.sh --app daban` 部署；
 - 定时任务仍由 VPS crontab 管理（09:15 盘前 / 16:20 收盘 / 17:10 体检），
   部署脚本不改 crontab。
 - 代码同步：每交易日 08:45 / 15:45 由 `deploy/sync_from_github.sh` 从 GitHub 拉取

@@ -9,7 +9,6 @@ VPS 上运行的代码必须来自仓库的某个 commit。`deploy/deploy_vps.sh
 
 用法：
   python3 deploy_check.py /home/ubuntu/regular_paper
-  python3 deploy_check.py /home/ubuntu/daban_paper
 """
 
 from __future__ import annotations

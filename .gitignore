@@ -17,10 +17,6 @@ deploy/regular_paper/cache/
 deploy/regular_paper/logs/
 deploy/regular_paper/reports/
 deploy/regular_paper/demo/
-deploy/daban_paper/state/
-deploy/daban_paper/cache/
-deploy/daban_paper/logs/
-deploy/daban_paper/reports/
 deploy/workbench/state/
 deploy/workbench/out/
 deploy/workbench/cache/

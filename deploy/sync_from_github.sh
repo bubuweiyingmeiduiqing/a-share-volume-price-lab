@@ -5,7 +5,7 @@
 #
 # 在 VPS 的仓库 clone 里运行（cron 也用它）：
 #   cd ~/a-share-volume-price-lab
-#   ./deploy/sync_from_github.sh                    # 同步 regular + daban
+#   ./deploy/sync_from_github.sh                    # 同步 regular + workbench
 #   ./deploy/sync_from_github.sh --app regular      # 只同步常规版
 #   ./deploy/sync_from_github.sh --dry-run          # 只报告要做什么，不动文件
 #
@@ -31,7 +31,7 @@ log() { echo "[sync] $(date '+%F %T') $*"; }
 usage() {
     cat <<'EOF'
 用法：
-  sync_from_github.sh [--app regular|daban|workbench|all] [--branch main] [--repo-dir DIR] [--dry-run]
+  sync_from_github.sh [--app regular|workbench|all] [--branch main] [--repo-dir DIR] [--dry-run]
 
 示例：
   ./deploy/sync_from_github.sh                # 所有运行目录都跟 origin/main 对齐
@@ -52,8 +52,8 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$APP" ] || { usage; exit 2; }
-case "$APP" in regular|daban|workbench|all) ;; *) die "--app 只能是 regular/daban/workbench/all" ;; esac
-[ -d "$REPO_DIR/.git" ] || die "找不到仓库 clone：$REPO_DIR（先 git clone）"
+case "$APP" in regular|workbench|all) ;; *) die "--app 只能是 regular/workbench/all" ;; esac
+[ -d "$REPO_DIR/.git" ] || die "找不到仓库 clone：${REPO_DIR}（先 git clone）"
 
 cd "$REPO_DIR"
 
@@ -82,7 +82,7 @@ PY
 }
 
 need=()
-for app in regular daban workbench; do
+for app in regular workbench; do
     case "$APP" in all|"$app") ;; *) continue ;; esac
     case "$app" in
         workbench) dst="$HOME/workbench" ;;
@@ -90,7 +90,7 @@ for app in regular daban workbench; do
     esac
     cur="$(manifest_commit "$dst" 2>/dev/null || true)"
     if [ "$cur" = "$HASH" ]; then
-        log "[$app] 清单已是 $HASH，跳过"
+        log "[$app] 清单已是 ${HASH}，跳过"
     else
         log "[$app] 清单 ${cur:-（无）} → ${HASH:0:7}，需要同步"
         need+=("$app")

@@ -376,7 +376,7 @@ def build_report(date: str, market: dm.MarketData, params, res, acct: dict,
              f"仓位 {(m['mv'] / eq if eq else 0):.0%} | 未触发风险 {m['open_risk'] / eq:.1%}"
              if eq else "")
     L.append(f"最大回撤 {s['max_dd']:.2%} | 交易 {s['n_trades']} 笔 | "
-             f"胜率 {s['win_rate']:.0%} | 盈亏比 {s['profit_factor']:.2f} | "
+             f"胜率 {s['win_rate']:.0%} | 盈利因子 {pf.factor_text(s)} | "
              f"平均单笔 {s['avg_ret']:+.2%}")
     L.append("")
 
@@ -561,6 +561,12 @@ def run(date: str | None = None, do_push: bool = True, params=None,
                           prev_plan=prev_plan, state_dir=state_dir,
                           report_dir=report_dir, board_data=board_data,
                           board_url=board_url)
+    try:
+        import beta
+        report += beta.close(state_dir, report_dir, market, res, params, nxt)
+    except Exception as exc:
+        print(f"[beta] {exc!r}")
+        report += f"\n\n**Beta 暂停** {type(exc).__name__}，请核对独立账本和行情。"
     (report_dir / f"{dm.dash(date)}.md").write_text(report, encoding="utf-8")
     print(report)
 

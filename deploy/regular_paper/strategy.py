@@ -403,7 +403,7 @@ def industry_brief(plan, params):
     return " ".join(lines)
 
 
-def build_plan(market: dm.MarketData, regime, params, positions=()) -> dict:
+def build_plan(market: dm.MarketData, regime, params, positions=(), *, qualify=None) -> dict:
     """T 日收盘生成 T+1 条件单。"""
     base = {
         "date": market.date,
@@ -447,6 +447,9 @@ def build_plan(market: dm.MarketData, regime, params, positions=()) -> dict:
         if cand:
             if cand["setup"] not in allowed:
                 reasons["形态不在当前状态白名单"] += 1
+                continue
+            if qualify is not None and not qualify(cand, df):
+                reasons["未通过 Beta 确认"] += 1
                 continue
             cands.append(cand)
         else:

@@ -38,10 +38,12 @@ ACCOUNT_FILE = STATE_DIR / "account.json"
 def load(params, path: Path | None = None) -> dict:
     path = path or ACCOUNT_FILE
     if path.exists():
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        # Never turn a corrupt account into a new cash balance.
+        return json.loads(path.read_text(encoding="utf-8"))
+    return new_account(params)
+
+
+def new_account(params) -> dict:
     cap = float(params.get("portfolio.initial_capital"))
     return {
         "initial": cap,
@@ -229,7 +231,7 @@ def sell(a: dict, pos: dict, price: float, date: str, reason: str,
         "entry_regime": pos.get("entry_regime", ""),
         "entry_date": pos["entry_date"], "entry_price": round(float(pos["entry_price"]), 3),
         "exit_price": round(px, 3), "shares": n,
-        "pnl": round(pnl, 2), "ret": round(ret, 5), "reason": reason,
+        "basis": basis, "pnl": round(pnl, 2), "ret": round(ret, 5), "reason": reason,
         "hold_days": _hold_days(pos["entry_date"], date),
     })
 
@@ -250,7 +252,7 @@ def _sell_event(a, pos, price, date, reason, params, shares=None) -> dict:
             **r, "reason": reason, "date": date}
 
 
-def settle(a: dict, date: str, market: dm.MarketData, regime, params) -> list[dict]:
+def settle(a: dict, date: str, market: dm.MarketData, regime, params, *, on_exit=_sell_event) -> list[dict]:
     events: list[dict] = []
     for pos in list(a["positions"]):
         if pos["entry_date"] >= date:
@@ -265,7 +267,7 @@ def settle(a: dict, date: str, market: dm.MarketData, regime, params) -> list[di
         prev_close = float(df["close"].iloc[-2])
         close = float(bar["close"])
         pct = float(bar["pct"]) / 100.0
-        if (ind.is_limit_down_locked(pos["code"], pos["name"], bar, prev_close)):
+        if on_exit is _sell_event and ind.is_limit_down_locked(pos["code"], pos["name"], bar, prev_close):
             pos["last_close"] = close
             events.append({"code": pos["code"], "name": pos["name"],
                            "action": "跌停封死，卖出顺延", "date": date})
@@ -296,22 +298,22 @@ def settle(a: dict, date: str, market: dm.MarketData, regime, params) -> list[di
         # 1) 硬止损
         stop = float(pos["stop"])
         if float(bar["open"]) <= stop:
-            events.append(_sell_event(a, pos, float(bar["open"]), date,
+            events.append(on_exit(a, pos, float(bar["open"]), date,
                                       "止损-跳空低开", params))
             continue
         if float(bar["low"]) <= stop:
-            events.append(_sell_event(a, pos, stop, date, "止损", params))
+            events.append(on_exit(a, pos, stop, date, "止损", params))
             continue
 
         # 2) 市场急跌清仓
         if regime.state == "CRASH":
-            events.append(_sell_event(a, pos, close, date, "市场急跌清仓", params))
+            events.append(on_exit(a, pos, close, date, "市场急跌清仓", params))
             continue
 
         # 3) 放量急跌：无条件撤
         if (pct <= -float(params.get("exit.volume_dump_pct"))
                 and vol_ratio >= float(params.get("exit.volume_dump_vol"))):
-            events.append(_sell_event(a, pos, close, date, "放量急跌", params))
+            events.append(on_exit(a, pos, close, date, "放量急跌", params))
             continue
 
         # 4) 无量急跌：趋势未坏则按洗盘处理，不触发卖出
@@ -325,14 +327,14 @@ def settle(a: dict, date: str, market: dm.MarketData, regime, params) -> list[di
         # 5) 趋势走坏
         if close < ma60 or int(pos["below_ma_days"]) >= int(params.get("holding.below_ma_days")):
             why = "跌破MA60" if close < ma60 else f"连续{pos['below_ma_days']}日破MA20"
-            events.append(_sell_event(a, pos, close, date, f"趋势走坏-{why}", params))
+            events.append(on_exit(a, pos, close, date, f"趋势走坏-{why}", params))
             continue
 
         # 6) 人声鼎沸 / 连续大涨
         if regime.market_climax and gain > 0 and not pos.get("partial_done"):
             half = _partial_shares(pos, float(params.get("exit.partial_frac")))
             if half:
-                ev = _sell_event(a, pos, close, date, "人声鼎沸减半", params, shares=half)
+                ev = on_exit(a, pos, close, date, "人声鼎沸减半", params, shares=half)
                 pos["partial_done"] = True
                 events.append(ev)
                 continue
@@ -346,12 +348,12 @@ def settle(a: dict, date: str, market: dm.MarketData, regime, params) -> list[di
         if climax:
             if (ret5 >= float(params.get("holding.climax_ret5_all"))
                     or big_up >= int(params.get("holding.climax_big_up_days")) + 1):
-                events.append(_sell_event(a, pos, close, date, "连续大涨清仓", params))
+                events.append(on_exit(a, pos, close, date, "连续大涨清仓", params))
                 continue
             if not pos.get("partial_done"):
                 half = _partial_shares(pos, float(params.get("exit.partial_frac")))
                 if half:
-                    ev = _sell_event(a, pos, close, date, "连续大涨减半", params, shares=half)
+                    ev = on_exit(a, pos, close, date, "连续大涨减半", params, shares=half)
                     pos["partial_done"] = True
                     events.append(ev)
                     continue
@@ -367,7 +369,7 @@ def settle(a: dict, date: str, market: dm.MarketData, regime, params) -> list[di
         if failed_spike and not pos.get("partial_done"):
             half = _partial_shares(pos, float(params.get("exit.partial_frac")))
             if half:
-                ev = _sell_event(a, pos, close, date, "冲高回落减半", params, shares=half)
+                ev = on_exit(a, pos, close, date, "冲高回落减半", params, shares=half)
                 pos["partial_done"] = True
                 events.append(ev)
                 continue
@@ -377,17 +379,17 @@ def settle(a: dict, date: str, market: dm.MarketData, regime, params) -> list[di
             trail = max(float(pos["entry_price"]),
                         float(pos["peak_price"]) * (1 - float(params.get("holding.trail_pct"))))
             if close <= trail:
-                events.append(_sell_event(a, pos, close, date, "移动止盈", params))
+                events.append(on_exit(a, pos, close, date, "移动止盈", params))
                 continue
             # 浮盈后跌破 MA10，也视为趋势走弱
             if close < ma10 and gain > 0:
-                events.append(_sell_event(a, pos, close, date, "破MA10止盈", params))
+                events.append(on_exit(a, pos, close, date, "破MA10止盈", params))
                 continue
 
         # 9) 时间止损
         if (hold_days >= int(params.get("holding.time_stop_days"))
                 and gain < float(params.get("holding.time_stop_min_ret"))):
-            events.append(_sell_event(a, pos, close, date, "时间止损", params))
+            events.append(on_exit(a, pos, close, date, "时间止损", params))
             continue
 
         pos["last_close"] = close
@@ -401,7 +403,7 @@ def settle(a: dict, date: str, market: dm.MarketData, regime, params) -> list[di
 # 盯市 / 统计
 # ---------------------------------------------------------------------------
 
-def mark(a: dict, date: str, market: dm.MarketData, params) -> dict:
+def mark(a: dict, date: str, market: dm.MarketData, params, *, legacy_halt=True) -> dict:
     for pos in a["positions"]:
         bar = market.bar(pos["code"])
         if bar is not None:
@@ -431,7 +433,7 @@ def mark(a: dict, date: str, market: dm.MarketData, params) -> dict:
             a["block_entries_on"] = be[-10:]
 
     dd = drawdown(a)
-    if dd >= float(params.get("portfolio.dd_stop")):
+    if legacy_halt and dd >= float(params.get("portfolio.dd_stop")):
         try:
             ds = dm.trade_dates()
             fut = [x for x in ds if x > date][:int(params.get("portfolio.stop_days"))]
@@ -445,8 +447,25 @@ def mark(a: dict, date: str, market: dm.MarketData, params) -> dict:
             "invested": invested(a), "open_risk": open_risk(a)}
 
 
+def closed_trades(a: dict) -> list[dict]:
+    """Group partial exits and exclude still-open lots (one entry/code/day)."""
+    held = {(p["code"], p["entry_date"]) for p in a["positions"]}
+    groups = {}
+    for t in a["trades"]:
+        key = (t["code"], t["entry_date"])
+        if key in held:
+            continue
+        g = groups.setdefault(key, {**t, "pnl": 0., "basis": 0., "shares": 0})
+        g["pnl"] += t["pnl"]
+        g["shares"] += t["shares"]
+        g["basis"] += t.get("basis", t["entry_price"] * t["shares"])
+        g["ret"] = g["pnl"] / g["basis"]
+        g["date"] = t["date"]
+    return list(groups.values())
+
+
 def stats(a: dict) -> dict:
-    tr = a["trades"]
+    tr = closed_trades(a)
     n = len(tr)
     wins = [t for t in tr if t["pnl"] > 0]
     losses = [t for t in tr if t["pnl"] <= 0]
@@ -459,15 +478,22 @@ def stats(a: dict) -> dict:
         "avg_win": sum(t["ret"] for t in wins) / len(wins) if wins else 0.0,
         "avg_loss": sum(t["ret"] for t in losses) / len(losses) if losses else 0.0,
         "avg_ret": sum(t["ret"] for t in tr) / n if n else 0.0,
-        "profit_factor": gross_win / gross_loss if gross_loss > 0 else 0.0,
+        "profit_factor": gross_win / gross_loss if gross_loss else (float("inf") if gross_win else float("nan")),
         "total_pnl": eq - float(a["initial"]),
         "total_ret": eq / float(a["initial"]) - 1,
         "max_dd": _max_dd(a),
     }
 
 
+def factor_text(stats):
+    value = stats["profit_factor"]
+    if value == float("inf"):
+        return "∞"
+    return "—" if pd.isna(value) else f"{value:.2f}"
+
+
 def _max_dd(a: dict) -> float:
-    peak, mdd = -1e18, 0.0
+    peak, mdd = float(a["initial"]), 0.0
     for h in a["equity_history"]:
         peak = max(peak, float(h["equity"]))
         if peak > 0:

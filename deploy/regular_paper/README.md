@@ -1,6 +1,6 @@
 # 常规量价模拟盘（regular_paper）
 
-把打板模拟盘的**门控 → 选股 → 持有 → 卖出 → 推送**骨架，换成一套以
+采用**门控 → 选股 → 持有 → 卖出 → 推送**流程，构建一套以
 **择时 + 量价**为核心的常规波段系统。
 
 > 已部署在 VPS `~/regular_paper`：16:20 收盘推送、09:15 盘前推送；
@@ -147,7 +147,7 @@ python3 replan.py --date 20261112             # 改规则后重算明日计划�
 
 1. 环境变量 `PUSHPLUS_TOKEN`（多个用逗号分隔）
 2. YAML `runtime.push.tokens`
-3. 复用同机 `~/price_action_paper/config.py` 或 `../daban_paper/config.py` 的 `PUSH_TOKENS`
+3. 复用同机 `~/price_action_paper/config.py` 的 `PUSH_TOKENS`
 
 **不要把 token 写进仓库。** 运行失败会推送 traceback 尾部，不会静默失败。
 

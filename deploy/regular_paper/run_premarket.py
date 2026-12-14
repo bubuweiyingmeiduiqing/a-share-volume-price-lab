@@ -142,6 +142,15 @@ def stale_notice(date: str, plan: dict, acct: dict, params) -> str:
     return "\n".join(L)
 
 
+def beta_preview(state_dir, date):
+    try:
+        import beta
+        return beta.preview(state_dir, date)
+    except Exception as exc:
+        print(f"[beta] {exc!r}")
+        return "\n\n**Beta 暂停** 独立账本异常，勿执行旧计划。"
+
+
 def run(date: str | None, do_push: bool, params,
         state_dir=None, report_dir=None) -> int:
     today = dm.norm_date(date) if date else dt.date.today().strftime("%Y%m%d")
@@ -162,6 +171,7 @@ def run(date: str | None, do_push: bool, params,
     if plan.get("for_date") != date:
         print(f"[info] 计划日期 {plan.get('for_date')} ≠ {date}，推一条计划未更新提醒")
         text = stale_notice(date, plan, acct, params)
+        text += beta_preview(state_dir, date)
         print(text)
         try:
             report_dir.mkdir(parents=True, exist_ok=True)
@@ -187,6 +197,7 @@ def run(date: str | None, do_push: bool, params,
 
     text = build(date, plan, reg_state, acct, params) if cands else heartbeat(
         date, plan, reg_state, acct, params)
+    text += beta_preview(state_dir, date)
     print(text)
     try:
         report_dir.mkdir(parents=True, exist_ok=True)

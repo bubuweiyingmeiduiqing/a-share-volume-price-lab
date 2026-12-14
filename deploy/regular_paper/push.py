@@ -25,8 +25,7 @@ def load_tokens(params: Params) -> list[str]:
         return [str(t) for t in toks if str(t).strip()]
 
     # 复用同机其他模拟盘的 token（同一 PushPlus 账号）
-    for cfg in (Path.home() / "price_action_paper" / "config.py",
-                Path(__file__).resolve().parent.parent / "daban_paper" / "config.py"):
+    for cfg in (Path.home() / "price_action_paper" / "config.py",):
         if cfg.exists():
             ns: dict = {}
             try:

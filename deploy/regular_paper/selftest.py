@@ -43,7 +43,15 @@ import run_premarket as rp
 import webboard as wb
 import strategy as stg
 import synthetic as sy
+from test_beta import BetaTest
 from config import ConfigError, Params, load_params
+
+
+def setUpModule():
+    # BoardTest runs before RegularPaperTest. Never query the live calendar here.
+    old = dm._CAL
+    unittest.addModuleCleanup(setattr, dm, "_CAL", old)
+    dm._CAL = [d.strftime("%Y%m%d") for d in pd.bdate_range("2024-01-01", "2027-12-31")]
 
 
 def _with_index(base: dm.MarketData, index: pd.DataFrame) -> dm.MarketData:
@@ -773,6 +781,7 @@ class BoardTest(unittest.TestCase):
                             market=self.market, state_dir=state, report_dir=reports)
             self.assertEqual(rc, 0)
             text = (reports / "2026-11-06.md").read_text(encoding="utf-8")
+            self.assertIn("Beta 独立复盘", text)
             self.assertIn("看板占位", text)
             self.assertIn(url, text)      # 链接必须进日报（= 进推送）
 

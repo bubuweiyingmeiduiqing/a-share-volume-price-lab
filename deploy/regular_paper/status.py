@@ -27,7 +27,7 @@ def main(state_dir=None) -> None:
     print(f"现金 {a['cash']:,.0f}   持仓 {len(a['positions'])} 只   "
           f"仓位 {(eq - a['cash']) / eq:.0%}" if eq else "")
     print(f"交易 {s['n_trades']} 笔   胜率 {s['win_rate']:.1%}   "
-          f"盈亏比 {s['profit_factor']:.2f}   平均单笔 {s['avg_ret']:+.2%}")
+          f"盈利因子 {pf.factor_text(s)}   平均单笔 {s['avg_ret']:+.2%}")
     print(f"未触发风险 {pf.open_risk(a):,.0f}（{pf.open_risk(a) / eq:.1%}）" if eq else "")
     print("-" * 70)
 

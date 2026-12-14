@@ -189,7 +189,7 @@ def build_review(params, state_dir, report_dir, close_count: int,
 
     s = pf.stats(acct)
     eq = pf.equity(acct)
-    tr = acct.get("trades", [])
+    tr = pf.closed_trades(acct)
     n = len(tr)
     min_n = int(params.rt("review", "min_trades_for_param_change", default=30))
     every = max(1, int(params.rt("review", "every_n_close_pushes", default=5)))
@@ -248,7 +248,7 @@ def build_review(params, state_dir, report_dir, close_count: int,
     L.append("")
     L.append(f"- 净值 **{eq:,.0f}**（累计 {s['total_ret']:+.2%}）")
     L.append(f"- 最大回撤 **{s['max_dd']:.2%}**｜胜率 {s['win_rate']:.0%}｜"
-             f"盈亏比 {s['profit_factor']:.2f}｜平均单笔 {s['avg_ret']:+.2%}")
+             f"盈利因子 {pf.factor_text(s)}｜平均单笔 {s['avg_ret']:+.2%}")
     L.append(f"- 平均盈利 {s['avg_win']:+.2%}｜平均亏损 {s['avg_loss']:+.2%}｜"
              f"未触发风险 {pf.open_risk(acct) / eq:.1%}" if eq else "")
     L.append("")
