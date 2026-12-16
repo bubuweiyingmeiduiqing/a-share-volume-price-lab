@@ -105,12 +105,28 @@ fi
 extra=()
 [ "$DRY_RUN" = 1 ] && extra+=(--dry-run)
 
+bark_event() {
+    [ "$DRY_RUN" = 0 ] || return 0
+    python3 deploy/regular_paper/bark_notify.py "$1" "$HASH" "$2" || log "Bark 通知异常，部署继续"
+}
+bark_event update "${need[*]}"
 fail=0
 for app in "${need[@]}"; do
-    log "[$app] 调 deploy_vps.sh --app $app --commit origin/$BRANCH"
-    if ! ./deploy/deploy_vps.sh --app "$app" --commit "origin/$BRANCH" ${extra[@]+"${extra[@]}"}; then
+    log "[$app] 调 deploy_vps.sh --app $app --commit $HASH"
+    if ! ./deploy/deploy_vps.sh --app "$app" --commit "$HASH" ${extra[@]+"${extra[@]}"}; then
         log "[$app] 同步失败（deploy_vps.sh 已尝试自动回滚）；继续处理下一个 app"
         fail=1
+    elif [ "$DRY_RUN" = 0 ]; then
+        case "$app" in
+            workbench) dst="$HOME/workbench" ;;
+            *) dst="$HOME/${app}_paper" ;;
+        esac
+        if [ "$(manifest_commit "$dst")" = "$HASH" ]; then
+            bark_event success "$app"
+        else
+            log "[$app] 部署清单不匹配"
+            fail=1
+        fi
     fi
 done
 

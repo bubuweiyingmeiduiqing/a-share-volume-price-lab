@@ -564,6 +564,12 @@ def run(date: str | None = None, do_push: bool = True, params=None,
     try:
         import beta
         report += beta.close(state_dir, report_dir, market, res, params, nxt)
+        if do_push and market.source == "akshare":
+            try:
+                import bark_notify
+                bark_notify.notify_close(state_dir, date)
+            except Exception as exc:
+                print("[Bark] 收盘通知异常", type(exc).__name__)
     except Exception as exc:
         print(f"[beta] {exc!r}")
         report += f"\n\n**Beta 暂停** {type(exc).__name__}，请核对独立账本和行情。"
