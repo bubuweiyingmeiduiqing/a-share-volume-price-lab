@@ -78,12 +78,159 @@ def throttle(a, params):
     return 0. if day <= -DAILY else mult
 
 
-def orders(a, market, regime, params, nxt, mult):
+def watch_signals(df, rps):
+    """Early observations only. Actual confirmations always come from build_plan."""
+    price, vol = df.close, df.volume
+    def osc(n):
+        lo = df.low.rolling(n).min()
+        return 100 * (price - lo) / (df.high.rolling(n).max() - lo).replace(0, float("nan"))
+    k = osc(9).ewm(alpha=1/3, adjust=False).mean()
+    j = 3*k - 2*k.ewm(alpha=1/3, adjust=False).mean()
+    wr = 100 - osc(14)
+    if j.iloc[-6:-1].min() <= 20 and wr.iloc[-6:-1].max() >= 80:
+        gaps = []
+        if not j.iloc[-1] > j.iloc[-2]:
+            gaps.append("J未回升")
+        if not price.iloc[-1] > price.iloc[-2]:
+            gaps.append("收盘未涨")
+        yield "B1", f"J {j.iloc[-2]:.1f}→{j.iloc[-1]:.1f}，前5日WR最高{wr.iloc[-6:-1].max():.0f}", gaps
+    if rps < 80:
+        return
+    ma5, ma20, ma60 = (price.rolling(n).mean() for n in (5, 20, 60))
+    if not (ma20.iloc[-1] > ma20.iloc[-6] and ma60.iloc[-1] > ma60.iloc[-6]):
+        return
+    breakout = ((price > df.high.shift().rolling(20).max())
+                & (vol >= 1.5 * vol.shift().rolling(20).mean()))
+    touch = df.low <= ma5 * 1.005
+    for i in range(len(df)-2, len(df)-12, -1):
+        if not breakout.iloc[i]:
+            continue
+        if touch.iloc[i+1:-1].any():
+            return
+        gaps = []
+        if not touch.iloc[-1]:
+            gaps.append("待首次回踩")
+        if not price.iloc[-1] >= ma5.iloc[-1]:
+            gaps.append("收盘低于MA5")
+        if not (vol.iloc[-1] < vol.iloc[i] and vol.iloc[-1] < vol.iloc[-6:-1].mean()):
+            gaps.append("缩量不足")
+        yield "B2", f"池内RPS {rps:.0f}，突破后第{len(df)-1-i}日，MA5 {ma5.iloc[-1]:.2f}", gaps
+        return
+
+
+def research(market, params, trace, book, regime):
+    plan, ranks, checked = trace
+    rejected = {x["code"]: x["why"] for x in plan.get("industry_skipped", [])}
+    buys = {x["code"] for x in book["buys"]}
+    result = dict(pool=len(market.bars), valid=0, errors=0, state=plan["state"],
+                  open=bool(plan["allow_new"]), B1=[], B2=[])
+    for code, df in market.bars.items():
+        try:
+            name = market.meta.get(code, {}).get("name", "")
+            if (len(df) < max(65, int(params.get("universe.min_history_days")))
+                    or market.bar(code) is None or not df.volume.iloc[-1] > 0
+                    or not stg._avg_amount(df, 20) >= params.get("universe.min_amount_20d")
+                    or (params.get("universe.exclude_limit_up_today") and
+                        ind.is_limit_up(code, name, df.iloc[-1], float(df.close.iloc[-2])))):
+                continue
+            signals = list(watch_signals(df, ranks.get(code, 0)))
+            result["valid"] += 1
+        except Exception:
+            result["errors"] += 1
+            continue
+        for lane, metrics, gaps in signals:
+            tested = (lane, code) in checked
+            passed = checked.get((lane, code), False)
+            ordered = passed and code in buys
+            if ordered:
+                status = "已列模拟计划"
+            elif passed:
+                status = rejected.get(code) or ("暂停开仓" if not book["mult"] else
+                          "下个交易日待核" if not book["for_date"] else "持仓或额度限制")
+            elif not plan["allow_new"]:
+                status = "市场状态禁开仓"
+            elif not tested:
+                try:
+                    cand, why = stg.analyze_stock(code, df, market.meta.get(code, {}),
+                                                  market.date, params, regime)
+                    if not cand:
+                        status = why or "量价形态未通过"
+                    elif cand["setup"] not in regime.allowed_setups:
+                        status = "当前市场不允许该形态"
+                    else:
+                        status = "量价形态归入另一策略"
+                except Exception:
+                    status = "形态计算异常"
+            else:
+                status = "" if gaps else "未确认"
+            result[lane].append(dict(code=code, name=name, metrics=metrics, gaps=gaps,
+                                     tested=tested, passed=passed, ordered=ordered, status=status))
+    for lane in ("B1", "B2"):
+        result[lane].sort(key=lambda x: (not x["ordered"], not x["passed"], not x["tested"],
+                                         len(x["gaps"]), x["code"]))
+    return result
+
+
+def counts(rows):
+    return [len(rows)] + [sum(x[k] for x in rows) for k in ("tested", "passed", "ordered")]
+
+
+def research_lines(b, full=False):
+    r = b.get("research")
+    if not r:
+        return ["- 本日无筛选记录"] if "research" in b else []
+    out = [f"**Beta 筛选回看 · {b['date']} 收盘**",
+           f"- 有效行情 {r['valid']}/{r['pool']} 只｜{r['state']}｜"
+           + ("市场允许开仓" if r["open"] else "仅观察，市场禁开仓")]
+    if r["errors"]:
+        out.append(f"- 观察数据异常 {r['errors']} 只，统计不完整")
+    out.append("- 观察 → 通过形态初筛 → 策略确认 → 模拟买单（非成交）")
+    for lane in ("B1", "B2"):
+        rows = r[lane]
+        out.append(f"- {lane} " + " → ".join(map(str, counts(rows))))
+        # Planned orders already have their own section in the push.
+        shown = rows if full else [x for x in rows if not x["ordered"]][:2]
+        for x in shown:
+            why = "、".join(x["gaps"] + ([x["status"]] if x["status"] else []))
+            out.append(f"  - {x['name']} {x['code']}｜{x['metrics']}｜{why}")
+    return out
+
+
+def cycle_research(root, history):
+    days = []
+    for h in history[-5:]:
+        try:
+            env = json.loads((root / (h["date"] + ".snapshot")).read_bytes())
+            b = env["book"]
+            if (b["date"] == h["date"] and b.get("research")
+                    and hashlib.sha256(encode(b)).hexdigest() == env["sha256"]):
+                days.append(b["research"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    out = [f"- 筛选记录覆盖 {len(days)}/5 日，按股票去重"]
+    if days:
+        for lane in ("B1", "B2"):
+            rows = [x for d in days for x in d[lane]]
+            seen = {x["code"] for x in rows}
+            passed = {x["code"] for x in rows if x["passed"]}
+            ordered = {x["code"] for x in rows if x["ordered"]}
+            out.append(f"- {lane} 观察 {len(seen)} 只，确认 {len(passed)} 只，列入模拟计划 {len(ordered)} 只")
+    return out
+
+
+def orders(a, market, regime, params, nxt, mult, trace=None):
     returns = {s: ind.ret(d, 20) for s, d in market.bars.items()
                if len(d) >= 21 and market.bar(s) is not None}
     ranks = (pd.Series(returns, dtype=float).rank(pct=True) * 100).to_dict()
-    plan = stg.build_plan(market, regime, params, a["positions"],
-                          qualify=lambda c, df: confirm(c, df, ranks))
+    checked = {}
+    def qualify(c, df):
+        passed = confirm(c, df, ranks)
+        lane = "B1" if c["setup"] in ("PIT_REVERSAL", "DEEP_PIT") else "B2"
+        checked[lane, c["code"]] = passed
+        return passed
+    plan = stg.build_plan(market, regime, params, a["positions"], qualify=qualify)
+    if trace is not None:
+        trace.extend([plan, ranks, checked])
     book = {"for_date": nxt, "buys": [], "mult": mult, "digest": params.digest}
     if not mult or not nxt or not plan["allow_new"]:
         return book
@@ -221,7 +368,7 @@ def lines(b):
         x = p.get("exit")
         action = f"次日卖 {x['shares']}股 {x['reason']}" if x else f"持有 {p['shares']}股，止损参考 {p['stop']:.2f}"
         out.append(f"- {p['lane']} {p['code']} {action}")
-    return out
+    return out + research_lines(b)
 
 
 def preview(state, date):
@@ -286,8 +433,14 @@ def step(old, market, regime, params, nxt):
     mult = throttle(a, params)
     if missing:
         notes.append("持仓缺行情，沿用上次估值并暂停买入 " + ",".join(missing))
-    plan = orders(a, market, regime, params, nxt, 0. if missing else mult)
-    return dict(account=a, plan=plan, notes=notes, date=date)
+    trace = []
+    plan = orders(a, market, regime, params, nxt, 0. if missing else mult, trace)
+    try:
+        observations = research(market, params, trace, plan, regime)
+    except Exception as exc:
+        print(f"[beta research] {exc!r}")
+        observations = None
+    return dict(account=a, plan=plan, notes=notes, date=date, research=observations)
 
 
 def close(state, reports, market, regime, params, nxt):
@@ -315,8 +468,10 @@ def close(state, reports, market, regime, params, nxt):
                 trades = [t for t in b["account"]["trades"]
                           if t["lane"] == lane and t["date"] >= history[-5]["date"]]
                 period.append(f"- {lane} 本期已实现 {sum(t['pnl'] for t in trades):+.2f} 元")
+            period.extend(cycle_research(root, history))
             cycle = "\n".join(period)
             atomic(dest / (market.date + "-cycle.md"), cycle.encode())
             summary += "\n\n" + cycle
-        atomic(dest / (market.date + ".md"), summary.encode())
+        detail = "\n".join(research_lines(b, full=True))
+        atomic(dest / (market.date + ".md"), (summary + "\n\n" + detail).encode())
         return "\n\n" + "\n".join(lines(b)) + "\n\n" + summary

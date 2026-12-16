@@ -90,6 +90,48 @@ class BetaTest(unittest.TestCase):
         d.loc[80] = d.loc[79]
         self.assertFalse(beta.confirm(c,d,{"x":90}))
 
+    def test_watch_first_touch(self):
+        d = pd.DataFrame({"close":[10+i*.02 for i in range(80)], "volume":[100.]*80})
+        d["high"], d["low"] = d.close + .01, d.close - .01
+        d.loc[78, ["close","high","volume"]] = [12.,12.1,180.]
+        d.loc[79, ["low","close","volume"]] = [11.6,11.8,70.]
+        self.assertEqual([g for lane, _, g in beta.watch_signals(d,90) if lane=="B2"], [[]])
+        d.loc[80] = d.loc[79]
+        self.assertFalse(any(lane=="B2" for lane, _, _ in beta.watch_signals(d,90)))
+
+    def test_watch_and_cycle(self):
+        r = self.book["research"]
+        self.assertEqual(beta.counts(r["B1"]), [1,1,1,1])
+        self.assertIn("待首次回踩", r["B2"][0]["gaps"])
+        self.assertNotIn(r["B2"][0]["code"], [x["code"] for x in self.plan["buys"]])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            history = []
+            for i in range(2):
+                b = dict(self.book, date=str(i))
+                history.append({"date": str(i)})
+                digest = beta.hashlib.sha256(beta.encode(b)).hexdigest()
+                (root / (str(i)+".snapshot")).write_bytes(beta.encode(dict(book=b, sha256=digest)))
+            out = beta.cycle_research(root, history + [{"date":"missing"}]*3)
+            self.assertIn("2/5", out[0])
+            self.assertIn("观察 1 只", out[1])
+        legacy = dict(self.book)
+        legacy.pop("research")
+        self.assertEqual(beta.research_lines(legacy), [])
+
+    def test_closed_market_still_observes(self):
+        with patch.object(self.r, "allow_new", False):
+            b = beta.step(None, self.m, self.r, self.p, "20261109")
+        self.assertFalse(b["plan"]["buys"])
+        self.assertEqual(beta.counts(b["research"]["B1"]), [1,0,0,0])
+        self.assertIn("市场禁开仓", "\\n".join(beta.lines(b)))
+
+    def test_research_failure_cannot_change_buys(self):
+        with patch.object(beta, "research", side_effect=ValueError("test")):
+            b = beta.step(None, self.m, self.r, self.p, "20261109")
+        self.assertEqual(b["plan"], self.plan)
+        self.assertIsNone(b["research"])
+
     def test_cash_and_partial(self):
         p = self.buy()
         pf.sell(self.a,p,17.,"20261110","partial",self.p,100)
@@ -114,6 +156,8 @@ class BetaTest(unittest.TestCase):
             def close():
                 return beta.close(root,root/"reports",self.m,self.r,self.p,"20261109")
             self.assertEqual(close(),close())
+            self.assertIn("筛选回看",beta.preview(root,"20261109"))
+            self.assertIn("待首次回踩",(root/"reports"/"beta"/(self.m.date+".md")).read_text())
             self.assertIn("B1",beta.preview(root,"20261109"))
             self.assertNotIn(self.code,beta.preview(root,"20261110"))
             self.assertFalse((root/"account.json").exists())
