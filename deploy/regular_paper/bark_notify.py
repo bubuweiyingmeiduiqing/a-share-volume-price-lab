@@ -49,6 +49,10 @@ def send(event, title, body, group, level="active"):
                 print("[Bark] 服务未确认接收")
                 return False
             marker.touch(mode=0o600)
+            try:
+                (STATE / "last_success").touch(mode=0o600)
+            except OSError:
+                pass
             return True
     except Exception as exc:
         print("[Bark] 发送失败", type(exc).__name__)

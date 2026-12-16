@@ -240,6 +240,10 @@ def run(date: str | None = None, do_push: bool = True, retry: bool = True,
           + (f"｜补跑 {retry_rc}" if retried else "")
           + (f"｜净值缺 {len(miss_eq)} 天" if miss_eq else ""))
 
+    if do_push:
+        import webboard as wb
+        wb.ops_refresh("check", date, params, state_dir, not alerts)
+
     if not alerts:
         # 如果之前报过异常、现在恢复了，记一笔，避免下次重复判断。
         if wd.get(date, {}).get("sent"):

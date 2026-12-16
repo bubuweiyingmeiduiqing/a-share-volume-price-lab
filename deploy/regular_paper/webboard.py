@@ -174,7 +174,7 @@ def _page(title: str, body: str) -> str:
 <meta name="format-detection" content="telephone=no">
 <title>{_esc(title)}</title>
 <style>{style}</style>
-</head><body><div class="wrap">{body}</div></body></html>
+</head><body><div class="wrap"><a id="ops-link" style="display:block;padding:12px 0;font-weight:600" href="ops.html">策略管理中心 →</a><script>if(location.pathname.includes('/d/'))document.getElementById('ops-link').href='../ops.html'</script>{body}</div></body></html>
 """
 
 
@@ -519,3 +519,25 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def ops_link(params, state):
+    """Push messages always open the latest snapshot, including from dated reports."""
+    try:
+        from config import STATE_DIR
+        base = str(params.rt("board","base_url",default="") or "").rstrip("/")
+        if (base and site_dir(params) and Path(state).resolve()==STATE_DIR.resolve()
+                and params.rt("board","enabled",default=False)):
+            import time
+            return f"\n\n策略管理中心：{base}/ops.html?v={int(time.time())}"
+    except Exception:
+        pass
+    return ""
+
+
+def ops_refresh(*args, **kwargs):
+    try:
+        import ops_center
+        ops_center.publish(*args, **kwargs)
+    except Exception as exc:
+        print("[warn] 策略管理页未刷新", type(exc).__name__)

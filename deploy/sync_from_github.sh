@@ -123,6 +123,9 @@ for app in "${need[@]}"; do
         esac
         if [ "$(manifest_commit "$dst")" = "$HASH" ]; then
             bark_event success "$app"
+            if [ "$app" = regular ] && [ -f "$dst/ops_center.py" ]; then
+                (cd "$dst" && python3 ops_center.py) || log "管理页刷新失败"
+            fi
         else
             log "[$app] 部署清单不匹配"
             fail=1

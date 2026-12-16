@@ -573,6 +573,7 @@ def run(date: str | None = None, do_push: bool = True, params=None,
     except Exception as exc:
         print(f"[beta] {exc!r}")
         report += f"\n\n**Beta 暂停** {type(exc).__name__}，请核对独立账本和行情。"
+    report += wb.ops_link(params, state_dir)
     (report_dir / f"{dm.dash(date)}.md").write_text(report, encoding="utf-8")
     print(report)
 
@@ -587,6 +588,8 @@ def run(date: str | None = None, do_push: bool = True, params=None,
                 rev.note_push("close", date, params, state_dir, report_dir)
             except Exception as e:  # noqa: BLE001
                 print(f"[warn] 推送计数/复盘触发失败：{e}")
+        if market.source=="akshare":
+            wb.ops_refresh("close", date, params, state_dir, n > 0, market)
     return 0
 
 

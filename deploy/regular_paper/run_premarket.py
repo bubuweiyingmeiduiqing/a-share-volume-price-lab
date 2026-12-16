@@ -22,6 +22,7 @@ import traceback
 
 import data as dm
 import portfolio as pf
+import webboard as wb
 import push as pusher
 import regime as rg
 import review as rev
@@ -171,7 +172,7 @@ def run(date: str | None, do_push: bool, params,
     if plan.get("for_date") != date:
         print(f"[info] 计划日期 {plan.get('for_date')} ≠ {date}，推一条计划未更新提醒")
         text = stale_notice(date, plan, acct, params)
-        text += beta_preview(state_dir, date)
+        text += beta_preview(state_dir, date) + wb.ops_link(params, state_dir)
         print(text)
         try:
             report_dir.mkdir(parents=True, exist_ok=True)
@@ -188,6 +189,7 @@ def run(date: str | None, do_push: bool, params,
                     rev.note_push("premarket", date, params, state_dir, report_dir)
                 except Exception as e:  # noqa: BLE001
                     print(f"[warn] 盘前推送计数失败：{e}")
+            wb.ops_refresh("pre", date, params, state_dir, False)
         return 0
 
     reg = rg.load(state_dir / "regime.json")
@@ -197,7 +199,7 @@ def run(date: str | None, do_push: bool, params,
 
     text = build(date, plan, reg_state, acct, params) if cands else heartbeat(
         date, plan, reg_state, acct, params)
-    text += beta_preview(state_dir, date)
+    text += beta_preview(state_dir, date) + wb.ops_link(params, state_dir)
     print(text)
     try:
         report_dir.mkdir(parents=True, exist_ok=True)
@@ -208,6 +210,7 @@ def run(date: str | None, do_push: bool, params,
     if do_push:
         if not cands and not params.rt("push", "premarket_heartbeat", default=True):
             print("[info] 无可执行候选且未开心跳，跳过推送")
+            wb.ops_refresh("pre", date, params, state_dir)
             return 0
         tail = (f"{len(cands)} 只候选" if cands
                 else ("无候选" if plan.get("allow_new") else "不交易"))
@@ -221,6 +224,7 @@ def run(date: str | None, do_push: bool, params,
                 rev.note_push("premarket", date, params, state_dir, report_dir)
             except Exception as e:  # noqa: BLE001
                 print(f"[warn] 盘前推送计数失败：{e}")
+        wb.ops_refresh("pre", date, params, state_dir, n > 0)
     return 0
 
 

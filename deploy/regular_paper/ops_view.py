@@ -1,0 +1,230 @@
+"""Compact mobile view. All data stays on the existing board host."""
+from html import escape
+import portfolio
+
+
+def e(x):
+    return escape(str(x),quote=True)
+
+
+def date(x):
+    return f"{x[:4]}-{x[4:6]}-{x[6:8]}" if x and len(x)==8 else "暂无记录"
+
+
+def pct(x):
+    return "—" if x is None else f"{x:+.2%}"
+
+
+def pair(label,value):
+    return f'<div class="row"><span>{e(label)}</span><strong>{e(value)}</strong></div>'
+
+
+def card(title,body):
+    return f'<article><h2>{e(title)}</h2>{body}</article>'
+
+
+def pill(label,good=None):
+    tone = "neutral" if good is None else ("ok" if good else "warn")
+    return f'<span class="pill {tone}">{e(label)}</span>'
+
+
+def ledger(m):
+    body = '<h2 class="section">部署记录</h2>'
+    for stamp,sha,check,param,pool in m["log"]:
+        body += (f'<details><summary><code>{e(sha[:7])}</code> {e(stamp[:16].replace("T"," "))}</summary>'
+                 + pair("最近校验","一致" if check else "有差异") + pair("参数",param)+pair("股票池",pool)+'</details>')
+    if not m["log"]:
+        body += '<p>尚未读取到部署清单。</p>'
+    body += '<h2 class="section">代码迭代</h2><p>提交日期按北京时间显示。没有部署记录的提交，不能据此认定已上线。</p>'
+    body += '<input type="search" aria-label="筛选台账" placeholder="搜索版本、日期或变更内容" id="find"><div id="log">'
+    for sha,day,title,parent,stamp in m["releases"]:
+        key = "ops" if title.startswith("Mobile strategy center:") else sha[:7]
+        kind,desc,reason = m["notes"].get(key, ("工程",title,"未登记验证目标。"))
+        note=m.get("assess",{}).get(sha[:7],{})
+        if not isinstance(note,dict):
+            note={}
+        current = sha==m["dc"].get("commit")
+        tag = "当前清单" if current else ("有部署记录" if stamp else "仅见提交")
+        body += (f'<details><summary><small>{e(day[:10])}　{e(kind)}　{e(sha[:7])}</small>'
+                 f'<b>{e(desc)}</b></summary><p>{e(reason)}</p>'+pair("部署证据",tag)
+                 +pair("最近部署",stamp[:16].replace("T"," ") if stamp else "—")
+                 +pair("父提交",parent or "—")+pair("验证窗口",note.get("window","未登记"))
+                 +pair("效果结论",note.get("result","未评估" if kind in ("策略","风控") else "未登记"))+'</details>')
+    return body+'</div><p id="empty" hidden>没有匹配的记录。</p>'
+
+
+def results(m):
+    out = '<h2 class="section">模拟账户</h2>'
+    for name,a in (("常规量价",m["acct"]),("Beta 共用账户",(m["book"] or {}).get("account",{}))):
+        if not a or not a.get("equity_history"):
+            out+=card(name,"暂无净值记录")
+            continue
+        hist = a["equity_history"]
+        ret = hist[-1]["equity"]/a["initial"]-1
+        out+=card(name,pair("净值日期",date(hist[-1]["date"]))+pair("累计收益",pct(ret))
+                  +pair("最大回撤",f'{portfolio._max_dd(a):.2%}'))
+    out+='<h2 class="section">按策略归因</h2><p>B1 与 B2 共用资金，不拆分账户回撤。收益按完整平仓计算，部分卖出合并。</p>'
+    for x in m["metrics"]:
+        n,filled,miss=x["counts"]
+        body=pair("跟踪信号 / 成交 / 未成交",f"{n} / {filled} / {miss}")
+        body+=pair("待核实成交",n-filled-miss)+pair("完整平仓",x["closed"])
+        body+=pair("胜率","—" if x["win"] is None else f'{x["win"]:.1%}')
+        body+=pair("平均盈利率 / 平均亏损率",f'{x["ratio"]:.2f}' if x["ratio"] is not None else "—")
+        body+=pair("单笔平均收益",pct(x["mean"]))
+        body+='<div class="grid3"><small>信号后</small><small>全部 · 样本</small><small>未成交 · 样本</small>'
+        for d,(r,c,u,k) in zip((5,10,20),x["returns"]):
+            body+=f'<span>{d} 日</span><b>{pct(r)} · {c}</b><b>{pct(u)} · {k}</b>'
+        body+='</div>'
+        if x["version"]:
+            out+=f'<details><summary>{e(x["version"])}</summary>{body}</details>'
+        else:
+            out+=card(x["lane"]+" · 全期",body)
+    return out+"""<p>新信号从接入日开始记录。常规统计入选候选，B1 / B2 统计确认信号。未成交按次交易日未新建模拟仓位统计，含未下单。未分版历史仅计入平仓。</p>
+    <p>后续涨跌按信号日到目标交易日的不复权收盘价计算，不含费用。离池或缺行情的样本可能缺失，有选择偏差。横线表示无可用样本。</p>"""
+
+
+def overview(m):
+    b=m["book"] or {}
+    dc=m["dc"]
+    sha=dc.get("commit","")
+    last=m["acct"].get("last_run")
+    day=m["day"]
+    r=b.get("research") or {}
+    pre=m["plan"].get("for_date")
+    target=day if m["job"] in ("close","check") else last
+    problems=[]
+    if not dc.get("ok"):
+        problems.append("部署校验未通过" if dc.get("present") else "缺少部署清单")
+    if m["remote"] and sha and m["remote"]!=sha:
+        problems.append("部署版本与最近拉取版本不同")
+    if not last or last!=target:
+        problems.append("常规结算待核实")
+    if not b or b.get("date")!=target or not r:
+        problems.append(m["error"] or "Beta 结算或研究记录缺失")
+    if r.get("errors"):
+        problems.append("部分观察行情异常")
+    for k,label in (("pre","盘前"),("close","收盘"),("check","体检")):
+        event=m["runs"].get(k)
+        if event and event[0]==day and not event[2]:
+            problems.append(label+"异常")
+    if m["job"]=="pre" and pre!=day:
+        problems.append("计划未更新")
+    if m["job"]=="refresh" and not m["runs"]:
+        problems.append("等待首次任务记录")
+    if not m["remote"]:
+        problems.append("未读取到仓库版本")
+    title=f"{len(problems)} 项待核实" if problems else "最近记录一致"
+    out=f'<div class="hero"><small>运行快照　/　北京时间</small><h1>{title}</h1>'
+    if problems:
+        out+='<p>'+e(" · ".join(problems))+'</p>'
+    out+=f'<div class="stamp">{e(m["now"])}　·　非实时</div></div>'
+    out+='<div id="stale" hidden>快照已过期，请刷新并核对任务是否漏跑。</div>'
+    jobs=""
+    for k,label,clock in (("pre","盘前计划","09:15"),("close","收盘结算","16:20"),("check","运行体检","17:10")):
+        rec=m["runs"].get(k)
+        state=pill("无记录") if not rec else (pill("完成" if rec[2] else "异常",bool(rec[2])) if rec[0]==day else pill("往日记录"))
+        when=rec[1][5:] if rec else "尚未接入"
+        jobs+=f'<div class="row"><b>{clock}　{label}<small>{e(when+(" · "+rec[3] if rec and rec[3] else ""))}</small></b>{state}</div>'
+    out+=card("任务时间线",jobs+'<small>左侧为计划时间，下方为最近一次记录。</small>')
+    out+=card("常规量价",pair("最近结算",date(last))+pair("下次计划",date(pre))
+              +pair("扫描 / 候选",str(m["plan"].get("universe","—"))+" / "+str(len(m["plan"].get("candidates",[])) if m["plan"] else "—")))
+    for lane,desc in (("B1","超卖反转"),("B2","趋势回踩")):
+        body=pair("最近结算",date(b.get("date")))
+        if lane in r:
+            xs=r[lane]
+            nums=[len(xs)]+[sum(bool(i[k]) for i in xs) for k in ("tested","passed","ordered")]
+            body+='<div class="funnel">'+''.join(f'<div><b>{v}</b><small>{s}</small></div>' for v,s in zip(nums,("观察","初筛","确认","计划")))+'</div>'
+            if xs:
+                body+='<details><summary>查看候选与原因</summary>'
+                for x in xs:
+                    why="、".join(filter(None,x["gaps"]+[x["status"]]))
+                    body+=f'<p><b>{e(x["name"])} {e(x["code"])}</b><br>{e(x["metrics"])}<br>{e(why)}</p>'
+                body+='</details>'
+        else:
+            body+='<p>暂无研究记录</p>'
+        out+=card(lane+"　"+desc,body)
+    out+=card("版本核对",pair("部署清单",sha[:7] or "未读取")+pair("本地 origin/main",m["remote"][:7] or "未知")
+              +pair("文件校验","一致" if dc.get("ok") else "待核实")+pair("参数版本",m["param"])+pair("股票池",m["pool"])
+              +"<p>远端版本以最近一次拉取为准，未实时查询 GitHub。</p>")
+    out+=card("通知回执",pair("PushPlus · 盘前",date(m["push"].get("last_premarket_date")))
+              +pair("PushPlus · 收盘",date(m["push"].get("last_close_date")))+pair("Bark · 最近受理",m["bark"])
+              +"<p>服务受理不等于手机已读。无触发事件时 Bark 不发送。</p>")
+    return out+card("其他任务 · 文件更新时间",pair("Workbench",m["work"])+pair("Price Action",m["pa"])
+                    +"<p>只核对快照或账本更新时间，无法据此确认任务成功。</p>")
+
+STYLE = """
+*{box-sizing:border-box}
+:root{--bg:#f1f4f6;--card:white;--ink:#132c37;--muted:#536973;--line:#e2e9eb;--teal:#056c63;--light:#e3f5ef;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0d171f;--card:#172630;--ink:#eef6fa;--muted:#a8bdc6;--line:#30424c;--teal:#7ee4c9;--light:#173d38}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums;-webkit-text-size-adjust:100%}
+main{max-width:640px;margin:auto;padding:0 15px calc(38px + env(safe-area-inset-bottom));overflow-wrap:anywhere}
+header,nav,.row,.funnel{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{padding:calc(14px + env(safe-area-inset-top)) 0 8px;font-size:19px;font-weight:700}
+a,button{font:inherit;text-decoration:none;color:var(--teal);border:none;background:none;cursor:pointer;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+header a,header button{font-size:14px;font-weight:500}header a{margin-left:auto}
+nav{position:sticky;top:0;z-index:3;background:var(--bg);padding:8px 0 12px;gap:4px}
+nav a{flex:1;border-radius:12px;font-weight:600;color:var(--muted)}
+nav a[aria-current=true]{background:var(--ink);color:var(--card)}
+article,.hero,details,input,#stale{border-radius:17px;background:var(--card);padding:16px;margin-bottom:12px;border:1px solid var(--line)}
+.hero{background:linear-gradient(115deg,#102c3a,#114945);color:white;padding:20px;position:relative;overflow:hidden;border:none}
+.hero:after{content:"";position:absolute;right:-54px;top:-22px;height:172px;width:172px;border:1px solid #5edfc070;border-radius:100%;box-shadow:0 0 0 14px #5edfc018,0 0 0 30px #5edfc015,0 0 0 48px #5edfc011}
+.hero>*{position:relative;z-index:1}.hero small,.hero p,.stamp{color:#c2e8e1}.stamp{font-size:13px}
+h1{font-size:26px;letter-spacing:.02em;margin:6px 0}h2{font-size:17px;margin:0 0 9px}.section{margin:16px 3px 10px}
+small,p,span{color:var(--muted)}small{font-size:13px;display:block;font-weight:400}p{font-size:14px;margin:8px 0}
+.row{min-height:43px;border-top:1px solid var(--line);padding:8px 0}.row strong{text-align:right;font-weight:550;min-width:0}.row>span:first-child{flex-shrink:0;max-width:52%}
+.pill{font-size:13px;padding:4px 10px;border-radius:16px;background:var(--bg)}.ok{background:var(--light);color:var(--teal)}.warn,#stale{color:#854200;background:#fff0d5}
+.funnel{padding:12px 0;margin-top:5px;border-radius:12px;background:var(--bg)}
+.funnel div{flex:1;text-align:center}.funnel b{font-size:22px}.funnel div:last-child b,code{color:var(--teal)}
+details{padding:8px 14px}summary{cursor:pointer;min-height:44px;padding:10px 22px 10px 0;position:relative;list-style:none}
+summary::-webkit-details-marker{display:none}summary:after{content:"＋";position:absolute;right:0;top:10px;color:var(--teal)}details[open]>summary:after{content:"−"}
+article details{border:none;margin:6px 0 0;padding:0}article summary{color:var(--teal)}
+article details p{padding:8px 0;border-top:1px solid var(--line)}b{font-weight:600}
+input{font-size:16px;width:100%;color:var(--ink);padding:12px 15px}
+.grid3{display:grid;grid-template-columns:20% 40% 40%;gap:9px 0;font-size:13px;text-align:right;background:var(--bg);padding:12px 8px;border-radius:12px}
+.grid3>*:nth-child(3n+1){text-align:left}
+@media(max-width:360px){main{padding-inline:10px}article{padding:12px}body{font-size:14px}header{font-size:17px}.grid3,.grid3 small{font-size:12px}}
+"""
+SCRIPT = """
+const tabs=['status','ledger','results'];
+function show(){
+ let id=location.hash.slice(1);
+ if(!tabs.includes(id))id='status';
+ for(const k of tabs){
+  document.getElementById(k).hidden=k!==id;
+  document.querySelector('a[href="#'+k+'"]').setAttribute('aria-current',String(k===id));
+ }
+ window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',show);show();
+document.getElementById('find').oninput=function(){
+ let n=0;
+ for(const item of document.querySelectorAll('#log details')){
+  item.hidden=!item.textContent.toLowerCase().includes(this.value.toLowerCase().trim());
+  if(!item.hidden)n++;
+ }
+ document.getElementById('empty').hidden=n>0;
+};
+document.getElementById('refresh').onclick=()=>{
+ const u=new URL(location.href);u.searchParams.set('v',Date.now());location.replace(u);
+};
+function stale(){
+ const time=Date.parse(document.querySelector('main').dataset.time);
+ const late=Date.now()-time>=86400000;
+ document.getElementById('stale').hidden=!late;
+ if(late)document.querySelector('h1').textContent='快照超过 24 小时';
+}
+stale();setInterval(stale,60000);
+"""
+
+
+def render(m):
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="format-detection" content="telephone=no"><meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>策略管理中心</title><style>{STYLE}</style></head><body>
+<main data-time="{e(m['now'].replace(' ','T'))}:00+08:00">
+<header>策略管理中心<a href="index.html">行情看板</a><button id="refresh">刷新</button></header>
+<nav><a href="#status">运行状态</a><a href="#ledger">迭代台账</a><a href="#results">策略效果</a></nav>
+<section id="status">{overview(m)}</section><section id="ledger">{ledger(m)}</section>
+<section id="results">{results(m)}</section></main><script>{SCRIPT}</script></body></html>"""
