@@ -84,3 +84,35 @@ class OpsTest(unittest.TestCase):
         row=next(x for x in oc.performance(self.db,{},self.b) if x["version"]=="B2 v0")
         self.assertAlmostEqual(row["mean"],.1)
         self.assertEqual(row["closed"],1)
+
+    def test_curve_empty_and_single(self):
+        self.assertNotIn("<svg",ops_view.equity_card("常规",{},"regular"))
+        a=dict(initial=100,equity_history=[dict(date="20261214",equity=102)])
+        html=ops_view.equity_card("Beta",a,"beta")
+        self.assertEqual(html.count("<circle"),1)
+        self.assertNotIn("<polyline",html)
+        self.assertIn("¥102.00",html)
+        self.assertIn("+2.00%",html)
+
+    def test_curve_ranges_and_flat(self):
+        from datetime import timedelta
+        rows=[dict(date=(datetime(2026,1,1)+timedelta(days=i)).strftime("%Y%m%d"),equity=100)
+              for i in range(75)]
+        s=ops_view.equity_card("常规",dict(initial=100,equity_history=rows),"regular")
+        self.assertEqual(s.count("<polyline"),3)
+        self.assertIn('data-window="60"',s)
+        self.assertNotIn("nan",s.lower())
+        self.assertIn("0.00%",s)
+
+    def test_isolation_and_missing_marks(self):
+        a=dict(initial=100,equity_history=[dict(date="20261214",equity=120),
+              dict(date="20261215",equity=float("nan")),dict(date="20261216",equity=90)])
+        b=dict(initial=300,equity_history=[dict(date="20261216",equity=301)])
+        s=ops_view.results(dict(acct=a,book=dict(account=b),metrics=[]))
+        regular,other=s.split('class="fund beta"')
+        self.assertIn("25.00%",regular)
+        self.assertIn("-10.00%",regular)
+        self.assertNotIn("2026-12-15",regular)
+        self.assertNotIn("¥301.00",regular)
+        self.assertIn("¥301.00",other)
+        self.assertNotIn("¥90.00",other)
