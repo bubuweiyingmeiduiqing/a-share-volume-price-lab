@@ -13,13 +13,14 @@ import ops_center as oc
 import ops_view
 import regime
 import synthetic
+from test_beta import flow_fixture
 
 
 class OpsTest(unittest.TestCase):
     def setUp(self):
         self.p=config.load_params(profile="balanced")
         self.m=synthetic.demo_market(self.p)
-        self.b=beta.step(None,self.m,regime.evaluate(self.m,self.p,None,0),self.p,"20261109")
+        self.b=beta.step(None,self.m,regime.evaluate(self.m,self.p,None,0),self.p,"20261109",board=flow_fixture(self.m.date))
         self.db=sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         oc.init(self.db)
@@ -31,6 +32,7 @@ class OpsTest(unittest.TestCase):
             for _ in range(2):
                 oc.track(self.db,day,self.m,self.p,{},self.b,{})
         self.assertEqual(self.db.execute("SELECT count(*) FROM signals WHERE lane='B1'").fetchone()[0],1)
+        self.assertIn("B1 Beta 2.0", self.db.execute("SELECT version FROM signals WHERE lane='B1'").fetchone()[0])
         days=[day,"20261109","20261110","20261111","20261112","20261113"]
         df=self.m.bars[code]
         with patch.object(data,"_CAL",days):

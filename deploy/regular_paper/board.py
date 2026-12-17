@@ -2,7 +2,7 @@
 """
 收盘研究看板：大盘环境 / 板块资金扫描 / 核心龙头筛选。
 
-定位：给收盘推送补上“研究上下文”，**不参与交易决策**。
+定位：给收盘推送补上“研究上下文”，常规盘不依赖本模块，Beta 2.0 使用当日资金快照。
 明日计划仍由 strategy.py 按口诀生成；这里列的股票不是成交信号。
 
 数据源（都能降级，任何一节失败只打印 warn 并跳过，不让收盘整轮失败）：
@@ -233,9 +233,15 @@ def index_lines(data: dict, res=None) -> list[str]:
 # 二、板块资金扫描
 # ---------------------------------------------------------------------------
 
+def _flow_api(kind):
+    """AkShare renamed the THS endpoints. Keep the old API on existing hosts."""
+    name = "stock_fund_flow_" + kind
+    return getattr(ak, name, None) or getattr(ak, name + "_ths")
+
+
 def _ths_frame(kind: str = "概念") -> pd.DataFrame:
     """同花顺板块资金：即时 + 5 日，按板块名合并（概念/行业两套口径）。"""
-    fn = ak.stock_fund_flow_concept if kind == "概念" else ak.stock_fund_flow_industry
+    fn = _flow_api("concept" if kind == "概念" else "industry")
     now = fn(symbol="即时")
     d5 = fn(symbol="5日排行")
     if now is None or now.empty or d5 is None or d5.empty:
@@ -328,7 +334,7 @@ def sector_data(params) -> dict:
 
 def sector_lines(data: dict) -> list[str]:
     if data.get("sector_error") or data.get("error"):
-        return ["**板块资金扫描**", "- 同花顺板块资金流不可用，本节跳过（不影响交易计划）。", ""]
+        return ["**板块资金扫描**", "- 同花顺板块资金流不可用，本节跳过（不影响常规盘，Beta 2.0 暂停新增买单）。", ""]
     st = data.get("sector_stats") or {}
     rows = data.get("sectors") or []
     L = ["**板块资金扫描**（同花顺概念，按 5 日资金/强度打分）"]
@@ -372,8 +378,9 @@ def sector_lines(data: dict) -> list[str]:
 
 def leader_frame(market: dm.MarketData, date: str) -> pd.DataFrame:
     """个股资金流（同花顺）× 扫描池：5 日资金/流通市值、5 日涨跌。"""
-    now = ak.stock_fund_flow_individual(symbol="即时")
-    d5 = ak.stock_fund_flow_individual(symbol="5日排行")
+    fn = _flow_api("individual")
+    now = fn(symbol="即时")
+    d5 = fn(symbol="5日排行")
     if now is None or now.empty or d5 is None or d5.empty:
         raise RuntimeError("同花顺个股资金流返回空")
     now = now.copy()
@@ -431,7 +438,7 @@ def leader_data(market: dm.MarketData, date: str, params,
 
 def leader_lines(data: dict) -> list[str]:
     if data.get("leader_error") or data.get("error"):
-        return ["**核心龙头筛选**", "- 个股资金流不可用，本节跳过（不影响交易计划）。", ""]
+        return ["**核心龙头筛选**", "- 个股资金流不可用，本节跳过（不影响常规盘，Beta 2.0 暂停新增买单）。", ""]
     rows = data.get("leaders") or []
     if not rows:
         return []

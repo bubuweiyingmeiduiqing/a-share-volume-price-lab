@@ -82,8 +82,13 @@ def track(db, day, market, p, plan, book, acct):
     import data
     days = [d for d in (data._CAL or []) if d <= day]
     params, pool = versions(p)
-    def version(lane):
-        return f"{RULES[lane]} / {params} / {pool}"
+    def version(lane, entry=None):
+        label = RULES[lane]
+        if lane != "常规":
+            v = (entry.get("beta_version", "1") if entry is not None else
+                 (book or {}).get("plan", {}).get("filters", {}).get("version", "1"))
+            label = f"{lane} Beta {v}"
+        return f"{label} / {params} / {pool}"
     for lane, a in (("常规", acct), ("Beta", (book or {}).get("account", {}))):
         for pos in a.get("positions", []) + a.get("trades", []):
             if pos["entry_date"] != day:
@@ -95,7 +100,7 @@ def track(db, day, market, p, plan, book, acct):
             rec = db.execute("SELECT version FROM signals WHERE day=? AND lane=? AND code=?",
                              (days[-2], tag, pos["code"])).fetchone() if len(days)>1 and days[-1]==day else None
             db.execute("INSERT OR IGNORE INTO cohorts VALUES(?,?,?,?)",
-                       (day, pos["code"], tag, rec[0] if rec else version(tag)))
+                       (day, pos["code"], tag, rec[0] if rec else version(tag, pos)))
     signals = [("常规", x["code"], None) for x in plan.get("candidates", [])]
     if book and book["date"] == day:
         for lane in ("B1", "B2"):
