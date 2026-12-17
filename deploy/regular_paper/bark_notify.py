@@ -103,7 +103,7 @@ def alerts(book, previous=None):
 
 def notify_close(state, date):
     import beta
-    root = Path(state) / "beta"
+    root = Path(state) / beta.BOOK_DIR
     b = beta.read(root)
     if not b or b["date"] != date or date != datetime.now(CN).strftime("%Y%m%d"):
         return

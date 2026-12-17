@@ -1,6 +1,7 @@
 """Independent end-of-day paper book. No network, broker orders or extra pushes."""
 from __future__ import annotations
 
+from collections import Counter
 import copy
 import fcntl
 import hashlib
@@ -12,11 +13,14 @@ from pathlib import Path
 
 import pandas as pd
 
+import beta_v2 as v2
 import data as dm
 import indicators as ind
 import portfolio as pf
 import strategy as stg
 
+# Partition across releases even when the VPS cron deploys before manual cleanup.
+BOOK_DIR = "beta2"
 RISK, HEAT, WEIGHT = .005, .02, .20
 HALVE, HALT, DAILY = .05, .08, .015
 
@@ -87,6 +91,8 @@ def watch_signals(df, rps):
     k = osc(9).ewm(alpha=1/3, adjust=False).mean()
     j = 3*k - 2*k.ewm(alpha=1/3, adjust=False).mean()
     wr = 100 - osc(14)
+    if v2.star(df, j.iloc[-1]):
+        yield "B1A", f"缩量十字星 J {j.iloc[-1]:.1f}", []
     if j.iloc[-6:-1].min() <= 20 and wr.iloc[-6:-1].max() >= 80:
         gaps = []
         if not j.iloc[-1] > j.iloc[-2]:
@@ -123,7 +129,7 @@ def research(market, params, trace, book, regime):
     rejected = {x["code"]: x["why"] for x in plan.get("industry_skipped", [])}
     buys = {x["code"] for x in book["buys"]}
     result = dict(pool=len(market.bars), valid=0, errors=0, state=plan["state"],
-                  open=bool(plan["allow_new"]), B1=[], B2=[])
+                  open=bool(plan["allow_new"] and not book["filters"]["blocked"]), B1=[], B2=[], B1A=[])
     for code, df in market.bars.items():
         try:
             name = market.meta.get(code, {}).get("name", "")
@@ -139,6 +145,9 @@ def research(market, params, trace, book, regime):
             result["errors"] += 1
             continue
         for lane, metrics, gaps in signals:
+            if lane == "B1A":
+                result[lane].append(dict(code=code, name=name, metrics=metrics))
+                continue
             tested = (lane, code) in checked
             passed = checked.get((lane, code), False)
             ordered = passed and code in buys
@@ -162,7 +171,8 @@ def research(market, params, trace, book, regime):
                 except Exception:
                     status = "形态计算异常"
             else:
-                status = "" if gaps else "未确认"
+                decision = book["filters"]["decisions"].get(code, {})
+                status = decision.get("reason") or ("" if gaps else "未确认")
             result[lane].append(dict(code=code, name=name, metrics=metrics, gaps=gaps,
                                      tested=tested, passed=passed, ordered=ordered, status=status))
     for lane in ("B1", "B2"):
@@ -182,8 +192,22 @@ def research_lines(b, full=False):
     out = [f"**Beta 筛选回看 · {b['date']} 收盘**",
            f"- 有效行情 {r['valid']}/{r['pool']} 只｜{r['state']}｜"
            + ("市场允许开仓" if r["open"] else "仅观察，市场禁开仓")]
+    if "B1A" in r:
+        stars = r["B1A"]
+        out.append(f"- B1-A 缩量十字星 {len(stars)} 只（仅观察）")
+        for x in (stars if full else stars[:2]):
+            out.append(f"  - {x['code']} {x['name']}｜{x['metrics']}")
     if r["errors"]:
         out.append(f"- 观察数据异常 {r['errors']} 只，统计不完整")
+    info = b.get("plan", {}).get("filters")
+    if info and full:
+        out.append(f"- Beta {info['version']}｜MA20 上方占比 {info['above_ma20']}｜"
+                   f"上涨占比 {info['up_ratio']}｜强概念 {info['strong']}｜{info['blocked'] or '市场通过'}")
+        for code, item in info["decisions"].items():
+            out.append(f"  - 原版确认 {item['lane']} {code}｜"
+                       f"{item['reason'] or '通过新增过滤'}｜ATR14 {item.get('atr', '—')}｜"
+                       f"同业 {item.get('peers', '—')} 只｜同业净额(亿) "
+                       f"{item.get('peer1', '—')}/{item.get('peer5', '—')}")
     out.append("- 观察 → 通过形态初筛 → 策略确认 → 模拟买单（非成交）")
     for lane in ("B1", "B2"):
         rows = r[lane]
@@ -218,21 +242,28 @@ def cycle_research(root, history):
     return out
 
 
-def orders(a, market, regime, params, nxt, mult, trace=None):
+def orders(a, market, regime, params, nxt, mult, trace=None, board=None):
     returns = {s: ind.ret(d, 20) for s, d in market.bars.items()
                if len(d) >= 21 and market.bar(s) is not None}
     ranks = (pd.Series(returns, dtype=float).rank(pct=True) * 100).to_dict()
+    info, flows = v2.context(market.date, regime, board)
+    if regime.state == "REPAIR":
+        mult *= .5
     checked = {}
     def qualify(c, df):
         passed = confirm(c, df, ranks)
         lane = "B1" if c["setup"] in ("PIT_REVERSAL", "DEEP_PIT") else "B2"
+        if passed:
+            reason = v2.entry(c, df, info, flows)
+            info["decisions"][c["code"]]["reason"] = reason
+            passed = not reason
         checked[lane, c["code"]] = passed
         return passed
     plan = stg.build_plan(market, regime, params, a["positions"], qualify=qualify)
     if trace is not None:
         trace.extend([plan, ranks, checked])
-    book = {"for_date": nxt, "buys": [], "mult": mult, "digest": params.digest}
-    if not mult or not nxt or not plan["allow_new"]:
+    book = {"for_date": nxt, "buys": [], "mult": mult, "digest": params.digest, "filters": info}
+    if info["blocked"] or not mult or not nxt or not plan["allow_new"]:
         return book
     eq = pf.equity(a)
     held = a["positions"]
@@ -289,7 +320,7 @@ def execute(a, plan, market, params):
             continue
         px = max(float(bar.open), floor / (1 - slip))
         result = pf.sell(a, p, px, date, x["reason"], params, shares=x["shares"])
-        a["trades"][-1]["lane"] = p["lane"]
+        a["trades"][-1].update(lane=p["lane"], beta_version=p.get("beta_version", "1"))
         p.pop("exit")
         notes.append(f"{p['lane']} 卖 {code} {result['shares']}股 {result['price']:.3f} {x['reason']}")
     if plan.get("for_date") != date or plan.get("digest") != params.digest:
@@ -310,6 +341,7 @@ def execute(a, plan, market, params):
         cost = px*n + fee
         p = {k: c[k] for k in ("code", "name", "lane", "setup", "industry", "stop",
                                "entry_regime", "shares")}
+        p.update(beta_version=c.get("beta_version", "1"), atr14=c.get("atr14"))
         p.update(entry_price=px, entry_date=date, entry_fee_per_share=fee/n, fee=fee,
                  cost_amount=cost, last_close=px, peak_price=px, partial_done=False,
                  below_ma_days=0, risk_amount=risk(dict(c, entry_price=px), n, params))
@@ -359,6 +391,14 @@ def atomic(path, payload):
 def lines(b):
     plan = b["plan"]
     out = [f"**Beta 独立模拟 · {plan['for_date'] or '下一交易日待核'}**"]
+    filters = plan.get("filters")
+    if filters:
+        out.append(f"- Beta {filters['version']}｜{filters['state']}｜"
+                   f"{filters['blocked'] or '强势概念 ' + str(filters['strong']) + ' 个'}｜"
+                   f"风险倍率 {plan['mult']:g}")
+        reasons = Counter(d["reason"] for d in filters["decisions"].values() if d["reason"])
+        if reasons:
+            out.append("- 新增拦截 " + "，".join(f"{k} {v}" for k, v in reasons.items()))
     for c in plan["buys"]:
         out.append(f"- {c['lane']} {c['code']} {c['name']} {c['signal']}｜竞价限买 "
                    f"{c['limit']:.2f} × {c['shares']}股，止损参考 {c['stop']:.2f}")
@@ -372,7 +412,7 @@ def lines(b):
 
 
 def preview(state, date):
-    b = read(Path(state) / "beta")
+    b = read(Path(state) / BOOK_DIR)
     if not b or b["plan"]["for_date"] != date:
         return "\n\n**Beta** 暂无当日有效计划。"
     return "\n\n" + "\n".join(lines(b))
@@ -387,22 +427,25 @@ def review(b):
     out = [f"**Beta 独立复盘 · {b['date']}**",
            f"- 净值 {h[-1]['equity']/a['initial']:.4f}｜今日 {h[-1]['ret']:+.2%}｜"
            f"月盈亏 {h[-1]['equity']-base:+,.2f} 元｜最大回撤 {s['max_dd']:.2%}"]
+    version = b["plan"].get("filters", {}).get("version", "1")
     for lane in ("B1", "B2"):
-        closed = [t for t in pf.closed_trades(a) if t["lane"] == lane]
+        def current(t):
+            return t["lane"] == lane and t.get("beta_version", "1") == version
+        closed = [t for t in pf.closed_trades(a) if current(t)]
         gross = sum(max(0, t["pnl"]) for t in closed)
         loss = sum(max(0, -t["pnl"]) for t in closed)
         pf_text = f"{gross/loss:.2f}" if loss else ("∞" if gross else "—")
         wins = sum(t["pnl"] > 0 for t in closed)
         win = f"{wins/len(closed):.0%}" if closed else "—"
-        realized = sum(t["pnl"] for t in a["trades"] if t["lane"] == lane)
+        realized = sum(t["pnl"] for t in a["trades"] if current(t))
         floating = sum((p["last_close"] - p["entry_price"] - p["entry_fee_per_share"]) * p["shares"]
-                       for p in a["positions"] if p["lane"] == lane)
-        out.append(f"- {lane} 完整平仓 {len(closed)} 笔，胜率 {win}，PF {pf_text}，"
+                       for p in a["positions"] if current(p))
+        out.append(f"- {lane} v{version} 完整平仓 {len(closed)} 笔，胜率 {win}，PF {pf_text}，"
                    f"已实现 {realized:+.2f}，浮盈亏 {floating:+.2f}")
     return "\n".join(out + ["- " + note for note in b["notes"]])
 
 
-def step(old, market, regime, params, nxt):
+def step(old, market, regime, params, nxt, board=None):
     date = market.date
     a = old["account"] if old else pf.new_account(params)
     previous = old["plan"] if old else {}
@@ -434,7 +477,7 @@ def step(old, market, regime, params, nxt):
     if missing:
         notes.append("持仓缺行情，沿用上次估值并暂停买入 " + ",".join(missing))
     trace = []
-    plan = orders(a, market, regime, params, nxt, 0. if missing else mult, trace)
+    plan = orders(a, market, regime, params, nxt, 0. if missing else mult, trace, board)
     try:
         observations = research(market, params, trace, plan, regime)
     except Exception as exc:
@@ -443,9 +486,9 @@ def step(old, market, regime, params, nxt):
     return dict(account=a, plan=plan, notes=notes, date=date, research=observations)
 
 
-def close(state, reports, market, regime, params, nxt):
-    root = Path(state) / "beta"
-    dest = Path(reports) / "beta"
+def close(state, reports, market, regime, params, nxt, board=None):
+    root = Path(state) / BOOK_DIR
+    dest = Path(reports) / BOOK_DIR
     for folder in (root, dest):
         folder.mkdir(parents=True, exist_ok=True)
     with (root / "lock").open("a") as lock:
@@ -454,7 +497,7 @@ def close(state, reports, market, regime, params, nxt):
         if b and b["date"] > market.date:
             raise ValueError("禁止倒序结算")
         if not b or b["date"] != market.date:
-            b = step(b, market, regime, params, nxt)
+            b = step(b, market, regime, params, nxt, board)
             payload = encode(dict(book=b, sha256=hashlib.sha256(encode(b)).hexdigest()))
             atomic(root / (market.date + ".snapshot"), payload)
             atomic(root / "book.json", payload)
@@ -464,10 +507,12 @@ def close(state, reports, market, regime, params, nxt):
             base = history[-6]["equity"] if len(history) > 5 else b["account"]["initial"]
             period = [f"**Beta 五日复盘** {history[-5]['date']} 至 {market.date}",
                       f"- 账户收益 {history[-1]['equity']/base-1:+.2%}"]
+            version = b["plan"].get("filters", {}).get("version", "1")
             for lane in ("B1","B2"):
                 trades = [t for t in b["account"]["trades"]
-                          if t["lane"] == lane and t["date"] >= history[-5]["date"]]
-                period.append(f"- {lane} 本期已实现 {sum(t['pnl'] for t in trades):+.2f} 元")
+                          if t["lane"] == lane and t.get("beta_version", "1") == version
+                          and t["date"] >= history[-5]["date"]]
+                period.append(f"- {lane} v{version} 本期已实现 {sum(t['pnl'] for t in trades):+.2f} 元")
             period.extend(cycle_research(root, history))
             cycle = "\n".join(period)
             atomic(dest / (market.date + "-cycle.md"), cycle.encode())

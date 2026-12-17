@@ -563,7 +563,7 @@ def run(date: str | None = None, do_push: bool = True, params=None,
                           board_url=board_url)
     try:
         import beta
-        report += beta.close(state_dir, report_dir, market, res, params, nxt)
+        report += beta.close(state_dir, report_dir, market, res, params, nxt, board=board_data)
         if do_push and market.source == "akshare":
             try:
                 import bark_notify

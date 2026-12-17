@@ -82,8 +82,13 @@ def track(db, day, market, p, plan, book, acct):
     import data
     days = [d for d in (data._CAL or []) if d <= day]
     params, pool = versions(p)
-    def version(lane):
-        return f"{RULES[lane]} / {params} / {pool}"
+    def version(lane, entry=None):
+        label = RULES[lane]
+        if lane != "常规":
+            v = (entry.get("beta_version", "1") if entry is not None else
+                 (book or {}).get("plan", {}).get("filters", {}).get("version", "1"))
+            label = f"{lane} Beta {v}"
+        return f"{label} / {params} / {pool}"
     for lane, a in (("常规", acct), ("Beta", (book or {}).get("account", {}))):
         for pos in a.get("positions", []) + a.get("trades", []):
             if pos["entry_date"] != day:
@@ -95,7 +100,7 @@ def track(db, day, market, p, plan, book, acct):
             rec = db.execute("SELECT version FROM signals WHERE day=? AND lane=? AND code=?",
                              (days[-2], tag, pos["code"])).fetchone() if len(days)>1 and days[-1]==day else None
             db.execute("INSERT OR IGNORE INTO cohorts VALUES(?,?,?,?)",
-                       (day, pos["code"], tag, rec[0] if rec else version(tag)))
+                       (day, pos["code"], tag, rec[0] if rec else version(tag, pos)))
     signals = [("常规", x["code"], None) for x in plan.get("candidates", [])]
     if book and book["date"] == day:
         for lane in ("B1", "B2"):
@@ -136,13 +141,17 @@ def performance(db, acct, book):
         for t in closed:
             k = cohorts.get((t["entry_date"],t["code"],lane), "历史未分版")
             by.setdefault(k,[]).append(t["ret"])
-        groups = [x[0] for x in db.execute("SELECT version FROM signals WHERE lane=? GROUP BY version ORDER BY max(day) DESC",(lane,))]
+        # Keep old rows in SQLite for audit, outside both aggregate and per-version results.
+        pattern = "%" if lane == "常规" else f"{lane} Beta {beta.v2.VERSION} / %"
+        groups = [x[0] for x in db.execute(
+            "SELECT version FROM signals WHERE lane=? AND version LIKE ? GROUP BY version ORDER BY max(day) DESC",
+            (lane, pattern))]
         for key in dict.fromkeys([None]+groups+list(by)):
             trades = by.get(key,[]) if key else [t["ret"] for t in closed]
             wins, losses = [v for v in trades if v>0], [-v for v in trades if v<0]
             avg = lambda vals: sum(vals)/len(vals) if vals else None
             samples = list(db.execute("""SELECT filled,r5,r10,r20 FROM signals
-                WHERE lane=? AND (? IS NULL OR version=?)""",(lane,key,key)))
+                WHERE lane=? AND version LIKE ? AND (? IS NULL OR version=?)""",(lane,pattern,key,key)))
             counts = [len(samples),sum(s[0]==1 for s in samples),sum(s[0]==0 for s in samples)]
             returns = []
             for i in (1,2,3):
@@ -195,7 +204,7 @@ def publish(job, day, p, state, ok=True, market=None):
     stamp = now.strftime("%Y-%m-%d %H:%M")
     acct, plan = read(state/"account.json"), read(state/"plan.json")
     try:
-        book = beta.read(state/"beta")
+        book = beta.read(state/beta.BOOK_DIR)
         error = ""
     except Exception:
         book,error = None,"账本校验失败"

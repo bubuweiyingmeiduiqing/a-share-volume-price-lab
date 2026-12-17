@@ -13,13 +13,14 @@ import ops_center as oc
 import ops_view
 import regime
 import synthetic
+from test_beta import flow_fixture
 
 
 class OpsTest(unittest.TestCase):
     def setUp(self):
         self.p=config.load_params(profile="balanced")
         self.m=synthetic.demo_market(self.p)
-        self.b=beta.step(None,self.m,regime.evaluate(self.m,self.p,None,0),self.p,"20261109")
+        self.b=beta.step(None,self.m,regime.evaluate(self.m,self.p,None,0),self.p,"20261109",board=flow_fixture(self.m.date))
         self.db=sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         oc.init(self.db)
@@ -31,6 +32,7 @@ class OpsTest(unittest.TestCase):
             for _ in range(2):
                 oc.track(self.db,day,self.m,self.p,{},self.b,{})
         self.assertEqual(self.db.execute("SELECT count(*) FROM signals WHERE lane='B1'").fetchone()[0],1)
+        self.assertIn("B1 Beta 2.0", self.db.execute("SELECT version FROM signals WHERE lane='B1'").fetchone()[0])
         days=[day,"20261109","20261110","20261111","20261112","20261113"]
         df=self.m.bars[code]
         with patch.object(data,"_CAL",days):
@@ -42,6 +44,15 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(x["counts"],[1,0,1])
         self.assertEqual(x["returns"][0],(0,1,0,1))
         self.assertIsNone(x["returns"][1][0])
+
+    def test_version_filter_preserves_regular_and_old_data(self):
+        for lane, version in [("常规","常规 1.1"), ("B1","B1 Beta 1 / old"), ("B2","B2 Beta 1 / old")]:
+            self.db.execute("INSERT INTO signals(day,lane,code,version) VALUES(?,?,?,?)",
+                            ("20261105",lane,"000001",version))
+        rows = oc.performance(self.db, {}, self.b)
+        self.assertEqual({r["lane"]:r["counts"][0] for r in rows if not r["version"]},
+                         {"常规":1, "B1":0, "B2":0})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM signals").fetchone()[0], 3)
 
     def test_empty(self):
         self.assertIsNone(oc.performance(self.db,{},None)[0]["win"])

@@ -689,11 +689,11 @@ class BoardTest(unittest.TestCase):
         idx["date"] = idx["date"].astype(str)
         rows = [{"code": c, "name": "", "pct": 1.0, "amount": 1e9,
                  "snap_date": self.market.date} for c in codes]
-        with mock.patch.object(bd.ak, "stock_fund_flow_concept",
+        with mock.patch.object(bd.ak, bd._flow_api("concept").__name__,
                                side_effect=[c_now, c_d5]), \
-                mock.patch.object(bd.ak, "stock_fund_flow_industry",
+                mock.patch.object(bd.ak, bd._flow_api("industry").__name__,
                                   side_effect=[c_now, c_d5]), \
-                mock.patch.object(bd.ak, "stock_fund_flow_individual",
+                mock.patch.object(bd.ak, bd._flow_api("individual").__name__,
                                   side_effect=[s_now, s_d5]), \
                 mock.patch.object(bd.dm, "index_daily", return_value=idx), \
                 mock.patch.object(bd.dm, "spot_snapshot", return_value=rows), \
@@ -721,9 +721,9 @@ class BoardTest(unittest.TestCase):
             "净额": ["-15.0", "-9.0"],
             "公司家数": [42, 20],
         })
-        with mock.patch.object(bd.ak, "stock_fund_flow_concept",
+        with mock.patch.object(bd.ak, bd._flow_api("concept").__name__,
                                side_effect=[now, d5]), \
-                mock.patch.object(bd.ak, "stock_fund_flow_industry",
+                mock.patch.object(bd.ak, bd._flow_api("industry").__name__,
                                   side_effect=[now, d5]):
             text = "\n".join(bd.sector_section("20261125", self.params))
         self.assertIn("没有板块通过早期修复条件", text)
@@ -746,8 +746,8 @@ class BoardTest(unittest.TestCase):
         def boom(*a, **k):
             raise RuntimeError("connection reset")
         with mock.patch.object(bd.dm, "index_daily", side_effect=boom), \
-                mock.patch.object(bd.ak, "stock_fund_flow_concept", side_effect=boom), \
-                mock.patch.object(bd.ak, "stock_fund_flow_individual", side_effect=boom):
+                mock.patch.object(bd.ak, bd._flow_api("concept").__name__, side_effect=boom), \
+                mock.patch.object(bd.ak, bd._flow_api("individual").__name__, side_effect=boom):
             lines = bd.build(self.market, self.market.date, self.params)
         text = "\n".join(lines)
         self.assertIn("本节跳过", text)
@@ -951,7 +951,7 @@ class DailyPctRepairTest(unittest.TestCase):
                 "turnover": [1.2, 1.3],
             })
             with mock.patch.object(dm, "DAILY_DIR", daily_dir), \
-                    mock.patch("akshare.stock_zh_a_hist",
+                    mock.patch("akshare.stock_zh_a_hist", create=True,
                                side_effect=ValueError("eastmoney down")), \
                     mock.patch.object(dm, "_fetch_sina_daily", return_value=fresh):
                 out = dm.daily("600410", "20261204", need=5)
