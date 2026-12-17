@@ -28,6 +28,8 @@ def git(*args):
 
 
 def guard():
+    require(not (STATE/"beta2"/"book.json").exists() and not any((STATE/"beta2").glob("*.snapshot")),
+            "Beta 2.0 已有独立结算，跳过旧版迁移，无需重置。")
     require(not MARK.exists(), f"已切换，请查 {MARK}，不会重复清账")
     for folder in (STATE/"beta", RUN/"reports"/"beta"):
         require(not folder.is_symlink(), f"不处理符号链接 {folder}")

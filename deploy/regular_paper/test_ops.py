@@ -45,6 +45,15 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(x["returns"][0],(0,1,0,1))
         self.assertIsNone(x["returns"][1][0])
 
+    def test_version_filter_preserves_regular_and_old_data(self):
+        for lane, version in [("常规","常规 1.1"), ("B1","B1 Beta 1 / old"), ("B2","B2 Beta 1 / old")]:
+            self.db.execute("INSERT INTO signals(day,lane,code,version) VALUES(?,?,?,?)",
+                            ("20261105",lane,"000001",version))
+        rows = oc.performance(self.db, {}, self.b)
+        self.assertEqual({r["lane"]:r["counts"][0] for r in rows if not r["version"]},
+                         {"常规":1, "B1":0, "B2":0})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM signals").fetchone()[0], 3)
+
     def test_empty(self):
         self.assertIsNone(oc.performance(self.db,{},None)[0]["win"])
 

@@ -19,6 +19,8 @@ import indicators as ind
 import portfolio as pf
 import strategy as stg
 
+# Partition across releases even when the VPS cron deploys before manual cleanup.
+BOOK_DIR = "beta2"
 RISK, HEAT, WEIGHT = .005, .02, .20
 HALVE, HALT, DAILY = .05, .08, .015
 
@@ -410,7 +412,7 @@ def lines(b):
 
 
 def preview(state, date):
-    b = read(Path(state) / "beta")
+    b = read(Path(state) / BOOK_DIR)
     if not b or b["plan"]["for_date"] != date:
         return "\n\n**Beta** 暂无当日有效计划。"
     return "\n\n" + "\n".join(lines(b))
@@ -485,8 +487,8 @@ def step(old, market, regime, params, nxt, board=None):
 
 
 def close(state, reports, market, regime, params, nxt, board=None):
-    root = Path(state) / "beta"
-    dest = Path(reports) / "beta"
+    root = Path(state) / BOOK_DIR
+    dest = Path(reports) / BOOK_DIR
     for folder in (root, dest):
         folder.mkdir(parents=True, exist_ok=True)
     with (root / "lock").open("a") as lock:

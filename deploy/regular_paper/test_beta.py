@@ -233,14 +233,22 @@ class BetaTest(unittest.TestCase):
             root = Path(tmp)
             def close():
                 return beta.close(root,root/"reports",self.m,self.r,self.p,"20261109", board=self.board)
+            legacy = root/"beta"/"book.json"
+            legacy.parent.mkdir()
+            legacy.write_text("old version must never be read or overwritten")
+            self.assertNotIn(self.code, beta.preview(root,"20261109"))
             self.assertEqual(close(),close())
+            self.assertEqual(legacy.read_text(), "old version must never be read or overwritten")
+            fresh = beta.read(root/"beta2")
+            self.assertFalse(fresh["account"]["positions"])
+            self.assertEqual(len(fresh["account"]["equity_history"]), 1)
             self.assertIn("筛选回看",beta.preview(root,"20261109"))
-            self.assertIn("待首次回踩",(root/"reports"/"beta"/(self.m.date+".md")).read_text())
+            self.assertIn("待首次回踩",(root/"reports"/"beta2"/(self.m.date+".md")).read_text())
             self.assertIn("B1",beta.preview(root,"20261109"))
             self.assertNotIn(self.code,beta.preview(root,"20261110"))
             self.assertFalse((root/"account.json").exists())
-            self.assertTrue((root/"reports"/"beta"/(self.m.date+".md")).exists())
-            path = root/"beta"/"book.json"
+            self.assertTrue((root/"reports"/"beta2"/(self.m.date+".md")).exists())
+            path = root/"beta2"/"book.json"
             obj = json.loads(path.read_bytes())
             obj["book"]["account"]["cash"] += 1
             path.write_text(json.dumps(obj))
