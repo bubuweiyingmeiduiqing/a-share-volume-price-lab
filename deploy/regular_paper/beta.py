@@ -23,41 +23,18 @@ import strategy as stg
 BOOK_DIR = "beta2"
 RISK, HEAT, WEIGHT = .005, .02, .20
 HALVE, HALT, DAILY = .05, .08, .015
+B2_MAX_UNDERCUT = .01
 
 
 def confirm(c, df, ranks):
-    """Filter original, regime-approved setups before industry/slot truncation."""
-    price, vol = df.close, df.volume
-    if len(df) < 65 or vol.iloc[-1] <= 0:
+    """Legacy setup adapter using the same signals as the independent lanes."""
+    if len(df) < 65 or not df.volume.iloc[-1] > 0:
         return False
-    if c["setup"] in ("PIT_REVERSAL", "DEEP_PIT"):
-        def oscillator(n):
-            lo = df.low.rolling(n).min()
-            return 100 * (price - lo) / (df.high.rolling(n).max() - lo).replace(0, float("nan"))
-        k = oscillator(9).ewm(alpha=1/3, adjust=False).mean()
-        j = 3*k - 2*k.ewm(alpha=1/3, adjust=False).mean()
-        wr = 100 - oscillator(14)
-        if not (j.iloc[-6:-1].min() <= 20 and wr.iloc[-6:-1].max() >= 80
-                and j.iloc[-1] > j.iloc[-2] and price.iloc[-1] > price.iloc[-2]):
-            return False
-        c.update(lane="B1", signal=f"超卖回升 J {j.iloc[-1]:.1f} WR {wr.iloc[-1]:.1f}")
-        return True
-
-    rps = ranks.get(c["code"], 0)
-    ma5, ma20, ma60 = (price.rolling(n).mean() for n in (5, 20, 60))
-    if not (rps >= 80 and ma20.iloc[-1] > ma20.iloc[-6]
-            and ma60.iloc[-1] > ma60.iloc[-6] and price.iloc[-1] >= ma5.iloc[-1]):
-        return False
-    breakout = ((price > df.high.shift().rolling(20).max())
-                & (vol >= 1.5 * vol.shift().rolling(20).mean()))
-    touch = df.low <= ma5 * 1.005
-    for i in range(len(df)-2, len(df)-12, -1):
-        if breakout.iloc[i]:
-            if (touch.iloc[-1] and not touch.iloc[i+1:-1].any()
-                    and vol.iloc[-1] < vol.iloc[i] and vol.iloc[-1] < vol.iloc[-6:-1].mean()):
-                c.update(lane="B2", signal=f"首次缩量回踩 MA5，池内 RPS20 {rps:.0f}")
-                return True
-            break
+    lane = c.get("lane") or ("B1" if c["setup"] in ("B1", "PIT_REVERSAL", "DEEP_PIT") else "B2")
+    for name, metrics, gaps in watch_signals(df, ranks.get(c["code"], 0)):
+        if name == lane and not gaps:
+            c.update(lane=lane, signal=metrics)
+            return True
     return False
 
 
@@ -83,7 +60,9 @@ def throttle(a, params):
 
 
 def watch_signals(df, rps):
-    """Early observations only. Actual confirmations always come from build_plan."""
+    """Emit watch signals and any remaining conditions for each lane."""
+    if len(df) < 65:
+        return
     price, vol = df.close, df.volume
     def osc(n):
         lo = df.low.rolling(n).min()
@@ -99,8 +78,16 @@ def watch_signals(df, rps):
             gaps.append("J未回升")
         if not price.iloc[-1] > price.iloc[-2]:
             gaps.append("收盘未涨")
+        # A new joint oversold reading starts a fresh confirmation window.
+        anchors = [i for i in range(-2, -7, -1) if j.iloc[i] <= 20 and wr.iloc[i] >= 80]
+        if not anchors:
+            gaps.append("前5日J与WR未同步超卖")
+        elif any(price.iloc[i] > df.high.iloc[i-1] and j.iloc[i] > j.iloc[i-1]
+                 for i in range(anchors[0]+1, -1)):
+            gaps.append("本轮已出现首次反转")
         yield "B1", f"J {j.iloc[-2]:.1f}→{j.iloc[-1]:.1f}，前5日WR最高{wr.iloc[-6:-1].max():.0f}", gaps
-    if rps < 80:
+    rps = v2.number(rps)
+    if rps is None or rps < 80:
         return
     ma5, ma20, ma60 = (price.rolling(n).mean() for n in (5, 20, 60))
     if not (ma20.iloc[-1] > ma20.iloc[-6] and ma60.iloc[-1] > ma60.iloc[-6]):
@@ -116,7 +103,9 @@ def watch_signals(df, rps):
         gaps = []
         if not touch.iloc[-1]:
             gaps.append("待首次回踩")
-        if not price.iloc[-1] >= ma5.iloc[-1]:
+        elif df.low.iloc[-1] < ma5.iloc[-1] * (1 - B2_MAX_UNDERCUT):
+            gaps.append("盘中跌破MA5超过1%")
+        if price.iloc[-1] < ma5.iloc[-1]:
             gaps.append("收盘低于MA5")
         if not (vol.iloc[-1] < vol.iloc[i] and vol.iloc[-1] < vol.iloc[-6:-1].mean()):
             gaps.append("缩量不足")
@@ -133,11 +122,7 @@ def research(market, params, trace, book, regime):
     for code, df in market.bars.items():
         try:
             name = market.meta.get(code, {}).get("name", "")
-            if (len(df) < max(65, int(params.get("universe.min_history_days")))
-                    or market.bar(code) is None or not df.volume.iloc[-1] > 0
-                    or not stg._avg_amount(df, 20) >= params.get("universe.min_amount_20d")
-                    or (params.get("universe.exclude_limit_up_today") and
-                        ind.is_limit_up(code, name, df.iloc[-1], float(df.close.iloc[-2])))):
+            if not eligible(code, df, market.meta.get(code, {}), market.date, params):
                 continue
             signals = list(watch_signals(df, ranks.get(code, 0)))
             result["valid"] += 1
@@ -159,20 +144,10 @@ def research(market, params, trace, book, regime):
             elif not plan["allow_new"]:
                 status = "市场状态禁开仓"
             elif not tested:
-                try:
-                    cand, why = stg.analyze_stock(code, df, market.meta.get(code, {}),
-                                                  market.date, params, regime)
-                    if not cand:
-                        status = why or "量价形态未通过"
-                    elif cand["setup"] not in regime.allowed_setups:
-                        status = "当前市场不允许该形态"
-                    else:
-                        status = "量价形态归入另一策略"
-                except Exception:
-                    status = "形态计算异常"
+                status = "" if gaps else (plan["reasons"].get((lane, code)) or
+                          ("同股已入另一策略" if code in buys else "未进入确认"))
             else:
-                decision = book["filters"]["decisions"].get(code, {})
-                status = decision.get("reason") or ("" if gaps else "未确认")
+                status = plan["reasons"].get((lane, code)) or "未确认"
             result[lane].append(dict(code=code, name=name, metrics=metrics, gaps=gaps,
                                      tested=tested, passed=passed, ordered=ordered, status=status))
     for lane in ("B1", "B2"):
@@ -200,15 +175,17 @@ def research_lines(b, full=False):
     if r["errors"]:
         out.append(f"- 观察数据异常 {r['errors']} 只，统计不完整")
     info = b.get("plan", {}).get("filters")
+    if info and info.get("errors"):
+        out.append(f"- 策略计算异常 {len(info['errors'])} 只，已跳过")
     if info and full:
         out.append(f"- Beta {info['version']}｜MA20 上方占比 {info['above_ma20']}｜"
                    f"上涨占比 {info['up_ratio']}｜强概念 {info['strong']}｜{info['blocked'] or '市场通过'}")
         for code, item in info["decisions"].items():
-            out.append(f"  - 原版确认 {item['lane']} {code}｜"
-                       f"{item['reason'] or '通过新增过滤'}｜ATR14 {item.get('atr', '—')}｜"
+            out.append(f"  - 策略形态 {item['lane']} {code}｜"
+                       f"{item['reason'] or '通过确认'}｜ATR14 {item.get('atr', '—')}｜"
                        f"同业 {item.get('peers', '—')} 只｜同业净额(亿) "
                        f"{item.get('peer1', '—')}/{item.get('peer5', '—')}")
-    out.append("- 观察 → 通过形态初筛 → 策略确认 → 模拟买单（非成交）")
+    out.append("- 观察 → 策略形态成立 → 策略确认 → 模拟买单（非成交）")
     for lane in ("B1", "B2"):
         rows = r[lane]
         out.append(f"- {lane} " + " → ".join(map(str, counts(rows))))
@@ -242,6 +219,96 @@ def cycle_research(root, history):
     return out
 
 
+def eligible(code, df, meta, date, params):
+    """Liquidity, integrity and tradability checks shared by both Beta lanes."""
+    if df is None or len(df) < max(65, int(params.get("holding.ma_long")) + 5,
+                                   int(params.get("universe.min_history_days"))):
+        return False
+    if str(df.date.iloc[-1]) != date or not df.date.is_monotonic_increasing or not df.date.is_unique:
+        return False
+    name = str(meta.get("name") or "")
+    if (params.get("universe.exclude_st") and "ST" in name.upper()) or "退" in name:
+        return False
+    if params.get("universe.exclude_bse") and ind.is_bse(code):
+        return False
+    mv = v2.number(meta.get("float_mv", 0))
+    if mv is None or (mv and mv < params.get("universe.min_float_mv")):
+        return False
+    row = df.iloc[-1]
+    if not (row.close >= params.get("universe.min_price") and row.volume > 0
+            and stg._avg_amount(df, 20) >= params.get("universe.min_amount_20d")):
+        return False
+    if not all(v2.number(v) is not None and float(v) > 0 for v in df.volume.tail(31)):
+        return False
+    return not (params.get("universe.exclude_limit_up_today")
+                and ind.is_limit_up(code, name, row, float(df.close.iloc[-2])))
+
+
+def candidate(code, df, meta, lane, metrics, params, regime):
+    """Keep the left-side pullback checks out of the breakout lane."""
+    rank_score = round(100 * ind.close_position(df.iloc[-1]), 3)
+    if lane == "B1":
+        c, why = stg.analyze_stock(code, df, meta, str(df.date.iloc[-1]), params, regime)
+        if not c or c["setup"] not in ("PIT_REVERSAL", "DEEP_PIT"):
+            return None, why or "未形成缩量回撤反转"
+        c.update(lane=lane, signal=f"超卖首次回升 {metrics}", rank_score=rank_score)
+        return c, ""
+    if lane != "B2":
+        return None, "仅观察"
+    price = float(df.close.iloc[-1])
+    distance = float(params.get("entry.stop_loss"))
+    risk_pct = float(params.get("portfolio.risk_per_trade"))
+    label = "突破首次缩量回踩"
+    return dict(code=code, name=meta.get("name", code), industry=meta.get("industry", ""),
+                setup=lane, setup_cn=label, lane=lane, signal=f"{label} {metrics}",
+                reasons=[label, metrics], close=price, stop=price * (1 - distance),
+                stop_pct=distance, risk_per_trade=risk_pct,
+                target_weight=min(params.get("portfolio.max_weight"), risk_pct / distance),
+                gap_max=params.get("entry.gap_max"), max_chase=params.get("entry.max_chase"),
+                rank_score=rank_score, score=rank_score), ""
+
+
+def lane_plan(market, regime, params, held, ranks, info, flows):
+    """Apply setup-specific rules before the shared portfolio limits."""
+    plan = dict(state=regime.state, cap=regime.cap, allow_new=regime.allow_new,
+                held_industries={pos["code"]: market.industries.get(pos["code"], "未分类")
+                                 if market.industry_date else pos.get("industry", "未分类")
+                                 for pos in held},
+                candidates=[], industry_skipped=[], reasons={})
+    checked = {}
+    if not regime.allow_new:
+        return plan, checked
+    candidates = []
+    for code, df in market.bars.items():
+        meta = market.meta.get(code, {})
+        try:
+            if not eligible(code, df, meta, market.date, params):
+                continue
+            signals = list(watch_signals(df, ranks.get(code, 0)))
+            # A dual setup may only reserve one slot. Try B2 first in a trend.
+            for lane, metrics, gaps in reversed(signals):
+                if lane == "B1A" or gaps:
+                    continue
+                key = (lane, code)
+                c, why = candidate(code, df, meta, lane, metrics, params, regime)
+                if not c:
+                    plan["reasons"][key] = why
+                    continue
+                reason = v2.entry(c, df, info, flows)
+                info["decisions"][code]["reason"] = reason
+                plan["reasons"][key] = reason
+                checked[key] = not reason
+                if not reason:
+                    candidates.append(c)
+                    break
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError, ArithmeticError) as exc:
+            info.setdefault("errors", {})[code] = type(exc).__name__
+    candidates.sort(key=lambda c: (-c["rank_score"], c["code"]))
+    plan["candidates"], plan["industry_skipped"] = stg.screen_industries(
+        candidates, held, plan, params)
+    return plan, checked
+
+
 def orders(a, market, regime, params, nxt, mult, trace=None, board=None):
     returns = {s: ind.ret(d, 20) for s, d in market.bars.items()
                if len(d) >= 21 and market.bar(s) is not None}
@@ -249,19 +316,14 @@ def orders(a, market, regime, params, nxt, mult, trace=None, board=None):
     info, flows = v2.context(market.date, regime, board)
     if regime.state == "REPAIR":
         mult *= .5
-    checked = {}
-    def qualify(c, df):
-        passed = confirm(c, df, ranks)
-        lane = "B1" if c["setup"] in ("PIT_REVERSAL", "DEEP_PIT") else "B2"
-        if passed:
-            reason = v2.entry(c, df, info, flows)
-            info["decisions"][c["code"]]["reason"] = reason
-            passed = not reason
-        checked[lane, c["code"]] = passed
-        return passed
-    plan = stg.build_plan(market, regime, params, a["positions"], qualify=qualify)
+    plan, checked = lane_plan(market, regime, params, a["positions"], ranks, info, flows)
     if trace is not None:
         trace.extend([plan, ranks, checked])
+    return size_plan(a, regime, params, nxt, mult, plan, info)
+
+
+def size_plan(a, regime, params, nxt, mult, plan, info):
+    """Reserve whole lots within the account, stop-loss and industry budgets."""
     book = {"for_date": nxt, "buys": [], "mult": mult, "digest": params.digest, "filters": info}
     if info["blocked"] or not mult or not nxt or not plan["allow_new"]:
         return book
