@@ -1,10 +1,10 @@
-"""Beta 2.0: close-only filters. No I/O, no broker or fallback quotes."""
+"""Beta 2.1: close-only filters. No I/O, no broker or fallback quotes."""
 import math
 
 import indicators as ind
 import strategy as stg
 
-VERSION = "2.0"
+VERSION = "2.1"
 ATR_DAYS = 14
 ATR_MAX = .08
 STOP_ATR = 1.5
@@ -64,7 +64,7 @@ def context(date, regime, board):
 
 
 def entry(c, df, info, flows):
-    """After original confirmation, before industry quota and lot sizing."""
+    """After lane confirmation, before industry quota and lot sizing."""
     code = c["code"]
     audit = info["decisions"][code] = dict(lane=c["lane"], reason="")
     if info["blocked"]:
@@ -85,6 +85,14 @@ def entry(c, df, info, flows):
     if one <= 0 or (c["lane"] == "B2" and five <= 0):
         return "个股资金未确认"
 
+    reason = price_check(c, df, audit)
+    if not reason:
+        c["signal"] += f"｜同业{len(peers)}只合计双流入"
+    return reason
+
+
+def price_check(c, df, audit):
+    """Apply ATR and lane price checks after the live flow gate."""
     recent = df.tail(ATR_DAYS + 1)
     if len(recent) < ATR_DAYS + 1 or not recent.date.is_monotonic_increasing or not recent.date.is_unique:
         return "ATR 日期无效"
@@ -110,7 +118,7 @@ def entry(c, df, info, flows):
     audit.update(stop=stop, max_chase=c["max_chase"])
     c["reasons"] = [r for r in c.get("reasons", []) if "止损" not in r]
     c["reasons"].append(f"ATR14 {atr:.3f}，止损 {stop:.2f}")
-    c["signal"] += f"｜ATR14 {atr:.3f}｜同业{len(peers)}只合计双流入"
+    c["signal"] += f"｜ATR14 {atr:.3f}"
     return ""
 
 
