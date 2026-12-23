@@ -1,0 +1,180 @@
+# -*- coding: utf-8 -*-
+"""Sina hfq 日线抓取 + 本地缓存回放（供离线测试）。"""
+from __future__ import annotations
+
+import datetime as dt
+import socket
+import time
+import warnings
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+import pandas as pd
+
+from config import UNIVERSE_FILE
+
+warnings.filterwarnings("ignore")
+socket.setdefaulttimeout(20)
+
+_CAL: list[str] | None = None
+
+
+def norm_date(d) -> str:
+    if isinstance(d, (dt.date, dt.datetime)):
+        return d.strftime("%Y%m%d")
+    return str(d).replace("-", "").replace("/", "")[:8]
+
+
+def dash(d: str) -> str:
+    d = norm_date(d)
+    return f"{d[:4]}-{d[4:6]}-{d[6:8]}"
+
+
+def prefix(code: str) -> str:
+    c = str(code).zfill(6)
+    if c.startswith("6"):
+        return "sh"
+    if c.startswith(("920", "83", "87", "88", "43")):
+        return "bj"
+    return "sz"
+
+
+def trade_calendar() -> list[str]:
+    global _CAL
+    if _CAL is None:
+        import akshare as ak
+        df = ak.tool_trade_date_hist_sina()
+        _CAL = sorted(norm_date(x) for x in df["trade_date"].tolist())
+    return _CAL
+
+
+def latest_trade_date(ref: str | None = None) -> str:
+    ref = norm_date(ref or dt.date.today())
+    ds = [d for d in trade_calendar() if d <= ref]
+    if not ds:
+        raise RuntimeError(f"{ref} 之前没有交易日")
+    return ds[-1]
+
+
+def next_trade_date(d: str, n: int = 1) -> str | None:
+    d = norm_date(d)
+    ds = [x for x in trade_calendar() if x > d]
+    return ds[n - 1] if len(ds) >= n else None
+
+
+def trade_calendar_dash() -> list[str]:
+    return [dash(x) for x in trade_calendar()]
+
+
+def latest_trade_date_dash(ref: str | None = None) -> str:
+    return dash(latest_trade_date(ref))
+
+
+def next_trade_date_dash(d: str, n: int = 1) -> str | None:
+    x = next_trade_date(d, n)
+    return dash(x) if x else None
+
+
+def _norm(df: pd.DataFrame) -> pd.DataFrame:
+    cols = ["date", "open", "high", "low", "close", "volume", "amount"]
+    for c in cols:
+        if c not in df.columns:
+            df[c] = 0.0 if c in ("volume", "amount") else pd.NA
+    df = df[cols].copy()
+    df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+    for c in cols[1:]:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df = df.dropna(subset=["close"]).drop_duplicates("date").sort_values("date")
+    return df.reset_index(drop=True)
+
+
+def _read_csv(path: Path, start: str, end: str) -> pd.DataFrame:
+    df = pd.read_csv(path)
+    df = _norm(df)
+    return df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)
+
+
+def fetch_stock(code: str, start: str, end: str, cache_dir: Path | None = None) -> pd.DataFrame:
+    if cache_dir is not None:
+        path = Path(cache_dir) / "sina" / f"{code}.csv"
+        if not path.exists():
+            return pd.DataFrame()
+        return _read_csv(path, start, end)
+
+    import akshare as ak
+    last = None
+    for i in range(3):
+        try:
+            df = ak.stock_zh_a_daily(
+                symbol=prefix(code) + str(code).zfill(6),
+                start_date=norm_date(start),
+                end_date=norm_date(end),
+                adjust="hfq",
+            )
+            if df is None or df.empty:
+                return pd.DataFrame()
+            return _norm(df)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(1.2 * (i + 1))
+    print(f"[warn] fetch {code} failed: {last}")
+    return pd.DataFrame()
+
+
+def fetch_index(start: str, end: str, cache_dir: Path | None = None) -> pd.DataFrame:
+    if cache_dir is not None:
+        path = Path(cache_dir) / "index_sh000300.csv"
+        if not path.exists():
+            return pd.DataFrame()
+        return _read_csv(path, start, end)
+
+    import akshare as ak
+    last = None
+    for i in range(3):
+        try:
+            df = ak.stock_zh_index_daily(symbol="sh000300")
+            if df is None or df.empty:
+                return pd.DataFrame()
+            df = _norm(df)
+            return df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(1.2 * (i + 1))
+    print(f"[warn] fetch index failed: {last}")
+    return pd.DataFrame()
+
+
+def load_universe() -> list[dict]:
+    df = pd.read_csv(UNIVERSE_FILE, dtype={"code": str})
+    df["code"] = df["code"].str.zfill(6)
+    return df[["code", "name"]].fillna("").to_dict("records")
+
+
+def fetch_universe(
+    universe: list[dict],
+    start: str,
+    end: str,
+    threads: int = 8,
+    cache_dir: Path | None = None,
+    progress_every: int = 500,
+) -> dict[str, pd.DataFrame]:
+    t0 = time.time()
+    out: dict[str, pd.DataFrame] = {}
+    fails = 0
+    with ThreadPoolExecutor(max_workers=threads) as ex:
+        futs = {ex.submit(fetch_stock, r["code"], start, end, cache_dir): r["code"] for r in universe}
+        for i, fut in enumerate(as_completed(futs), 1):
+            code = futs[fut]
+            try:
+                df = fut.result()
+            except Exception as e:  # noqa: BLE001
+                print(f"[warn] {code} {e}")
+                df = pd.DataFrame()
+            if df.empty:
+                fails += 1
+            else:
+                out[code] = df
+            if i % progress_every == 0:
+                print(f"[data] {i}/{len(universe)} ok={len(out)} fail={fails} t={time.time()-t0:.0f}s", flush=True)
+    print(f"[data] done ok={len(out)} fail={fails} t={time.time()-t0:.0f}s", flush=True)
+    return out

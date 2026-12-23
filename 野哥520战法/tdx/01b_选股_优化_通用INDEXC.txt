@@ -1,0 +1,21 @@
+{520战法 优化版 选股公式（大盘：对应市场指数 MA200）}
+{如果本机不支持 "000300$C" 跨品种引用，用这个版本}
+{注意：INDEXC 对沪市取上证指数、深市取深证成指，与回测的沪深300口径不同}
+
+MA5:=MA(C,5);
+MA20:=MA(C,20);
+DEV:=MA20/MA5-1;
+R3:=C/REF(C,1)-1;
+
+COND:=MA5>REF(MA5,1) AND MA20<REF(MA20,1)
+    AND DEV>=0 AND DEV<=0.03
+    AND C<=HHV(H,20)*0.95
+    AND HHV(ABS(R3),3)<=0.03
+    AND HHV(H,3)/LLV(L,3)-1<=0.07
+    AND BARSCOUNT(C)>=60;
+
+SLOPE_OK:=MA20/REF(MA20,3)-1>=-0.007;
+VOL_OK:=STD(R3,20)<=0.025;
+MKT_OK:=INDEXC>MA(INDEXC,200);
+
+XG:COND AND SLOPE_OK AND VOL_OK AND MKT_OK;

@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.DS_Store
+
+# Large downloadable/generated data (rebuild with fetch_sina.py + build_panel_sina.py)
+data/sina/
+data/panel*.parquet
+data/excluded*.csv
+
+# Large trade-level parquet outputs (rebuild with run_final.py)
+results/base_trades.parquet
+results/death_trades.parquet
+results/strict_trades.parquet
+results/optim_trades.parquet

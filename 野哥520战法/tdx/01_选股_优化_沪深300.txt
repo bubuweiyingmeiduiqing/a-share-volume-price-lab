@@ -1,0 +1,25 @@
+{520战法 优化版 选股公式（大盘：沪深300 MA200）}
+{信号日 T 收盘确认，T+1 开盘买入；T+1 涨停/停牌跳过}
+{本公式不含“全市场同日信号数<=300”和组合排序；评分排序用 05_副图_评分}
+{研究用途，不构成投资建议；实盘前请先用前向/纸面验证}
+
+MA5:=MA(C,5);
+MA20:=MA(C,20);
+DEV:=MA20/MA5-1;
+R3:=C/REF(C,1)-1;
+
+{原文入场形态：3%/7% 止跌阈值}
+COND:=MA5>REF(MA5,1) AND MA20<REF(MA20,1)
+    AND DEV>=0 AND DEV<=0.03
+    AND C<=HHV(H,20)*0.95
+    AND HHV(ABS(R3),3)<=0.03
+    AND HHV(H,3)/LLV(L,3)-1<=0.07
+    AND BARSCOUNT(C)>=60;
+
+{优化过滤：20日线不陡降、20日波动率<=2.5%、沪深300>MA200}
+SLOPE_OK:=MA20/REF(MA20,3)-1>=-0.007;
+VOL_OK:=STD(R3,20)<=0.025;
+MKT:="000300$C";
+MKT_OK:=MKT>MA(MKT,200);
+
+XG:COND AND SLOPE_OK AND VOL_OK AND MKT_OK;

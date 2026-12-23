@@ -1,0 +1,7 @@
+{
+  "sample": 120,
+  "checked": 120,
+  "mismatches": [],
+  "n_mismatches": 0,
+  "note": "all entry conditions recomputed from truncated Sina/baostock data; entry must be next market session at the recorded open"
+}

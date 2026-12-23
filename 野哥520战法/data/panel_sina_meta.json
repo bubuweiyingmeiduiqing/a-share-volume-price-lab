@@ -1,0 +1,28 @@
+{
+  "source": "Sina hfq for current names + baostock hfq for delisted names",
+  "universe_codes": 5845,
+  "kept_stocks": 5619,
+  "excluded": 215,
+  "missing": 11,
+  "missing_sample": [
+    "002717",
+    "688121",
+    "688496",
+    "689009",
+    "810011",
+    "810014",
+    "832317",
+    "833874",
+    "833994",
+    "920305",
+    "920680"
+  ],
+  "rows": 12246626,
+  "start": "2014-01-02",
+  "end": "2026-12-22",
+  "current_rows_end": "2026-12-22",
+  "delisted_rows_end": "2026-10-22",
+  "min_history_filter": 60,
+  "extreme_ret_filter": 0.35,
+  "note": "clean hfq step-factor data; delisted names included; no historical ST flag"
+}

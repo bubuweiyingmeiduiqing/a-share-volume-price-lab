@@ -31,11 +31,12 @@ log() { echo "[deploy] $*"; }
 usage() {
     cat <<'EOF'
 用法：
-  deploy_vps.sh --app regular|workbench|all [--commit <sha|origin/main>] [--branch main]
+  deploy_vps.sh --app regular|beta520|workbench|all [--commit <sha|origin/main>] [--branch main]
                 [--repo-dir DIR] [--no-selftest] [--dry-run]
 
 示例：
   ./deploy/deploy_vps.sh --app regular --commit origin/main
+  ./deploy/deploy_vps.sh --app beta520 --commit origin/main
   ./deploy/deploy_vps.sh --app workbench --commit origin/main
   ./deploy/deploy_vps.sh --app all --commit 1a2b3c4
 EOF
@@ -55,7 +56,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$APP" ] || { usage; exit 2; }
-case "$APP" in regular|workbench|all) ;; *) die "--app 只能是 regular/workbench/all" ;; esac
+case "$APP" in regular|beta520|workbench|all) ;; *) die "--app 只能是 regular/beta520/workbench/all" ;; esac
 [ -d "$REPO_DIR/.git" ] || die "找不到仓库 clone：${REPO_DIR}（先 git clone）"
 
 cd "$REPO_DIR"
@@ -84,6 +85,11 @@ deploy_one() {
             src="deploy/regular_paper"
             dst="$HOME/regular_paper"
             config="config"
+            ;;
+        beta520)
+            src="deploy/beta520"
+            dst="$HOME/beta520"
+            config=""
             ;;
         workbench)
             src="deploy/workbench"
@@ -145,6 +151,7 @@ deploy_one() {
     log "[$app] import 检查"
     local import_check="import run_daily"
     [ "$app" = "regular" ] && import_check="import run_daily, deploy_check, beta"
+    [ "$app" = "beta520" ] && import_check="import run_daily, review, strategy, data, push, ledger, status"
     [ "$app" = "workbench" ] && import_check="import run_daily, wb.indicators, wb.ai, wb.sentiment_gate, wb.breadth, wb.leader, wb.pullback, wb.exit_mgmt, wb.rotation, wb.prediction, wb.performance, wb.stock_data, wb.sentiment_monitor, wb.valuation"
     if ! ( cd "$dst" && python3 -c "$import_check" ); then
         log "[$app] import 失败，回滚"
@@ -212,7 +219,7 @@ PY
 }
 
 case "$APP" in
-    all) deploy_one regular; deploy_one workbench ;;
+    all) deploy_one regular; deploy_one beta520; deploy_one workbench ;;
     *) deploy_one "$APP" ;;
 esac
 

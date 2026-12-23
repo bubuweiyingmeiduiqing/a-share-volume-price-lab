@@ -1,0 +1,30 @@
+current codes to fetch 5587 delisted 258
+200/5587 ok=200 cached=0 fails=0 t=36s
+400/5587 ok=400 cached=0 fails=0 t=73s
+600/5587 ok=600 cached=0 fails=0 t=105s
+800/5587 ok=800 cached=0 fails=0 t=151s
+1000/5587 ok=1000 cached=0 fails=0 t=189s
+1200/5587 ok=1200 cached=0 fails=0 t=220s
+1400/5587 ok=1399 cached=0 fails=1 t=266s
+1600/5587 ok=1599 cached=0 fails=1 t=302s
+1800/5587 ok=1799 cached=0 fails=1 t=337s
+2000/5587 ok=1999 cached=0 fails=1 t=382s
+2200/5587 ok=2199 cached=0 fails=1 t=416s
+2400/5587 ok=2399 cached=0 fails=1 t=454s
+2600/5587 ok=2599 cached=0 fails=1 t=499s
+2800/5587 ok=2799 cached=0 fails=1 t=532s
+3000/5587 ok=2999 cached=0 fails=1 t=571s
+3200/5587 ok=3199 cached=0 fails=1 t=615s
+3400/5587 ok=3399 cached=0 fails=1 t=649s
+3600/5587 ok=3599 cached=0 fails=1 t=684s
+3800/5587 ok=3799 cached=0 fails=1 t=727s
+4000/5587 ok=3999 cached=0 fails=1 t=764s
+4200/5587 ok=4199 cached=0 fails=1 t=801s
+4400/5587 ok=4399 cached=0 fails=1 t=835s
+4600/5587 ok=4599 cached=0 fails=1 t=879s
+4800/5587 ok=4798 cached=0 fails=2 t=917s
+5000/5587 ok=4998 cached=0 fails=2 t=952s
+5200/5587 ok=5197 cached=0 fails=3 t=992s
+5400/5587 ok=5391 cached=0 fails=9 t=1036s
+DONE ok=5576 cached=0 fails=11 t=1069s
+FAILS [('002717', 'fail:JSONDecodeError:No value to decode'), ('688121', 'fail:JSONDecodeError:No value to decode'), ('688496', 'fail:JSONDecodeError:No value to decode'), ('810011', "fail:KeyError:'date'"), ('689009', 'fail:JSONDecodeError:No value to decode'), ('810014', "fail:KeyError:'date'"), ('833874', 'fail:JSONDecodeError:No value to decode'), ('832317', 'fail:JSONDecodeError:No value to decode'), ('833994', 'fail:JSONDecodeError:No value to decode'), ('920305', 'fail:JSONDecodeError:No value to decode'), ('920680', 'fail:JSONDecodeError:No value to decode')]

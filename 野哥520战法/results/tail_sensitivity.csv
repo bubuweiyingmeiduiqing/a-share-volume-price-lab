@@ -1,0 +1,15 @@
+metric,value
+top10_holdings_pnl_share_pct,76.7
+top1pct_holdings_pnl_share_pct,74.2
+trade_mean_pct,0.571
+trade_mean_excl_top1pct_pct,-0.176
+trade_mean_excl_top5pct_pct,-1.457
+exclude_top10_holdings_cagr,13.15
+exclude_top10_holdings_sharpe,0.88
+exclude_top10_holdings_mdd,-29.45
+exclude_top1pct_signals_cagr,5.17
+exclude_top1pct_signals_sharpe,0.43
+exclude_top1pct_signals_mdd,-28.87
+cap_50pct_cagr,13.38
+cap_50pct_sharpe,0.79
+cap_50pct_mdd,-28.59

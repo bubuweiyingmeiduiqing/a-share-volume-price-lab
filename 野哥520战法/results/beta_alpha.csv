@@ -1,0 +1,10 @@
+benchmark,period,beta,alpha_ann,corr
+CSI300_buy_hold,2016-23,0.3,9.5,0.42
+CSI300_buy_hold,2016-26,0.38,17.4,0.42
+CSI300_buy_hold,2024-26,0.63,37.4,0.48
+CSI300_MA200_timing,2016-23,0.61,8.3,0.58
+CSI300_MA200_timing,2016-26,0.69,17.1,0.55
+CSI300_MA200_timing,2024-26,0.83,41.4,0.54
+EW_allA_MA200_timing,2016-23,0.65,7.7,0.7
+EW_allA_MA200_timing,2016-26,0.71,15.5,0.7
+EW_allA_MA200_timing,2024-26,0.8,36.4,0.71

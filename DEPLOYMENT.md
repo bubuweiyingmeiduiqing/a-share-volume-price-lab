@@ -14,9 +14,11 @@
 | 位置 | 作用 |
 |---|---|
 | `deploy/regular_paper/` | 常规量价模拟盘源码（仓库内） |
+| `deploy/beta520/` | 「趋势根据 Beta」520 优化版每日选股源码（仓库内） |
 | `deploy/deploy_vps.sh` | 唯一部署入口（在 VPS 的仓库 clone 里运行） |
 | `~/a-share-volume-price-lab/` | VPS 上的仓库 clone，只做部署源，不跑业务 |
 | `~/regular_paper/` | 常规版运行目录（代码 + state/cache/logs/reports） |
+| `~/beta520/` | 「趋势根据 Beta」运行目录（代码 + state/logs/reports） |
 | `~/regular_paper/state/deploy_manifest.json` | 最近一次部署的 commit 与文件 sha256 |
 | `~/deploy-backups/` | 每次部署前的代码备份 |
 
@@ -160,6 +162,8 @@ VPS 不再依赖“某人记得去 ssh 部署”，而是一个幂等的同步�
 
 - 仓库 `main` 分支为唯一来源；
 - 常规版：`~/regular_paper`，由 `deploy_vps.sh --app regular` 部署；
+- 趋势根据 Beta：`~/beta520`，由 `deploy_vps.sh --app beta520` 部署；
+  交易日 16:45 由 VPS crontab 运行 `run_daily.py`，PushPlus 推送；
 - 定时任务仍由 VPS crontab 管理（09:15 盘前 / 16:20 收盘 / 17:10 体检），
   部署脚本不改 crontab。
 - 代码同步：每交易日 08:45 / 15:45 由 `deploy/sync_from_github.sh` 从 GitHub 拉取

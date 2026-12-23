@@ -1,0 +1,17 @@
+{520战法 原文版 选股公式（对照用，不含优化过滤）}
+{原文规则：MA20 下行、MA5 上行、两线偏离 0~3%、3%/7% 止跌、回撤>=5%}
+{原文回测结果不赚钱；仅用于复现/对照，不建议直接使用}
+
+MA5:=MA(C,5);
+MA20:=MA(C,20);
+DEV:=MA20/MA5-1;
+R3:=C/REF(C,1)-1;
+
+COND:=MA5>REF(MA5,1) AND MA20<REF(MA20,1)
+    AND DEV>=0 AND DEV<=0.03
+    AND C<=HHV(H,20)*0.95
+    AND HHV(ABS(R3),3)<=0.03
+    AND HHV(H,3)/LLV(L,3)-1<=0.07
+    AND BARSCOUNT(C)>=60;
+
+XG:COND;

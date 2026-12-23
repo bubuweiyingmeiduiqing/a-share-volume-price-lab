@@ -31,11 +31,12 @@ log() { echo "[sync] $(date '+%F %T') $*"; }
 usage() {
     cat <<'EOF'
 用法：
-  sync_from_github.sh [--app regular|workbench|all] [--branch main] [--repo-dir DIR] [--dry-run]
+  sync_from_github.sh [--app regular|beta520|workbench|all] [--branch main] [--repo-dir DIR] [--dry-run]
 
 示例：
   ./deploy/sync_from_github.sh                # 所有运行目录都跟 origin/main 对齐
   ./deploy/sync_from_github.sh --app regular   # 只同步 ~/regular_paper
+  ./deploy/sync_from_github.sh --app beta520   # 只同步 ~/beta520
   ./deploy/sync_from_github.sh --app workbench # 只同步 ~/workbench
 EOF
 }
@@ -52,7 +53,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$APP" ] || { usage; exit 2; }
-case "$APP" in regular|workbench|all) ;; *) die "--app 只能是 regular/workbench/all" ;; esac
+case "$APP" in regular|beta520|workbench|all) ;; *) die "--app 只能是 regular/beta520/workbench/all" ;; esac
 [ -d "$REPO_DIR/.git" ] || die "找不到仓库 clone：${REPO_DIR}（先 git clone）"
 
 cd "$REPO_DIR"
@@ -82,10 +83,11 @@ PY
 }
 
 need=()
-for app in regular workbench; do
+for app in regular beta520 workbench; do
     case "$APP" in all|"$app") ;; *) continue ;; esac
     case "$app" in
         workbench) dst="$HOME/workbench" ;;
+        beta520) dst="$HOME/beta520" ;;
         *) dst="$HOME/${app}_paper" ;;
     esac
     cur="$(manifest_commit "$dst" 2>/dev/null || true)"
@@ -119,6 +121,7 @@ for app in "${need[@]}"; do
     elif [ "$DRY_RUN" = 0 ]; then
         case "$app" in
             workbench) dst="$HOME/workbench" ;;
+            beta520) dst="$HOME/beta520" ;;
             *) dst="$HOME/${app}_paper" ;;
         esac
         if [ "$(manifest_commit "$dst")" = "$HASH" ]; then
