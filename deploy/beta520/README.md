@@ -21,11 +21,15 @@
 
 ## 数据与时间
 
-- 数据源：Sina `stock_zh_a_daily(adjust="hfq")`；指数 `sh000300`。
-- 运行：交易日 **16:45**（VPS cron）。5,576 只 × 8 线程约 10–15 分钟；
-  抓取失败会重试，指数/样本股未更新到当日会等 120s 再试。
+- 历史：`cache/panel.csv.gz`（Sina 后复权 hfq，约 150 根/只，约 18MB）。由本地
+  `data/sina` 通过 `seed_panel.py` 生成，一次性上传到 `~/beta520/cache/`；仓库不包含。
+- 每日：新浪批量快照 `hq.sinajs.cn`（60 只/批，约 4 秒），用
+  “缓存最后收盘 / 快照前收盘”的因子把当日 OHLC 接到同一 hfq 尺度；
+  **不再逐只拉历史**。指数仍用 `sh000300`。
+- 运行：交易日 **16:45**（VPS cron）。加载/更新 panel + 信号约 30–60 秒；
+  批量快照/指数未更新到当日会等待重试。
 - 如果当天不是交易日，脚本直接退出，不推送。
-- 不依赖仓库里的研究面板，VPS 自己抓；首跑没有缓存，第一天会慢一些。
+- 如果 VPS 漏跑一天，panel 会缺一天；当前版本不自动补历史，需要重新 seed。
 
 ## 推送内容
 
@@ -80,6 +84,7 @@
 | `ledger.py` | 台账：入场、离场、5日、收益、空位 |
 | `review.py` | 5 日复盘 Markdown |
 | `push.py` | PushPlus（复用 `~/price_action_paper/config.py` 的 token） |
+| `seed_panel.py` | 从逐只新浪 hfq CSV 生成 `cache/panel.csv.gz` |
 | `config.py` | 参数、标题、目录 |
 | `status.py` | 查看部署/推送/持仓状态 |
 | `selftest.py` | 离线自检（真实 600548 2026-08-18 信号 fixture） |
@@ -103,6 +108,9 @@ git pull --ff-only
 # 查看状态
 cd ~/beta520
 python3 status.py
+
+# 一次性上传/更新历史缓存（本 app 的 cache/ 不会被 deploy 覆盖）
+rsync -avz deploy/beta520/cache/panel.csv.gz vps:~/beta520/cache/
 ```
 
 cron（交易日 16:45）：
@@ -116,10 +124,21 @@ cron（交易日 16:45）：
 ```bash
 cd ~/beta520
 python3 run_daily.py --test --date 2026-12-22   # 回放，不写台账，会真实推送
+python3 run_daily.py --test --date 2026-12-22 --panel-cache cache/panel.csv.gz --no-push --print-content  # 不动网络历史
 python3 run_daily.py --dry-run --no-push        # 只计算/写报告，不推送
 python3 run_daily.py --force                    # 当天已推过时强制重跑
 python3 run_daily.py --cache-dir /path/to/data --dry-run --no-push --print-content  # 本地缓存回放
 ```
+
+## 数据缓存说明
+
+- `panel.csv.gz` 是从 `野哥520战法/data/sina`（新浪 hfq）生成的 150 根/只历史；
+  它不在 GitHub 里，部署不会覆盖 `cache/`。
+- 每日批量快照只用原始 OHLC + 前收盘，不拉逐只历史；策略的偏离、斜率、波动率、
+  20 日回撤、量比都是尺度不变的，因此合成 hfq 与真实 hfq 的**收益序列**一致。
+- 绝对价格会保持缓存里的 hfq 尺度（例如 600000 显示约 185，而不是行情软件的 10.64），
+  下单请按涨跌幅折算；推送里会标注“hfq”。
+- 若需要重新生成：`python3 seed_panel.py --sina-dir <...>/data/sina --end 2026-12-22 --rows 150`。
 
 ## 与 Python 研究版的对应
 

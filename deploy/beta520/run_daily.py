@@ -59,7 +59,7 @@ def _fmt_ret(x) -> str:
 def _top_table(top, executable_codes, held_codes, trade_ok, slots) -> str:
     if not top:
         return "今日无原始形态信号。"
-    lines = ["| # | 代码 | 名称 | 评分 | 收盘 | 偏离% | 量比 | MA20斜率% | 20日波动% | 可买 |",
+    lines = ["| # | 代码 | 名称 | 评分 | 收盘(hfq) | 偏离% | 量比 | MA20斜率% | 20日波动% | 可买 |",
              "|---:|---|---|---:|---:|---:|---:|---:|---:|---|"]
     for i, s in enumerate(top, 1):
         code = str(s["code"]).zfill(6)
@@ -129,6 +129,7 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="只扫描前 N 只（仅测试）")
     ap.add_argument("--threads", type=int, default=cfg.THREADS)
     ap.add_argument("--cache-dir", default="", help="本地缓存目录（sina/ + index_sh000300.csv）")
+    ap.add_argument("--panel-cache", default="", help="hfq 历史缓存 panel.csv.gz")
     ap.add_argument("--print-content", action="store_true")
     args = ap.parse_args()
 
@@ -162,7 +163,10 @@ def main() -> None:
     regime = strategy.market_regime(idx, T)
     print(f"[run] CSI300 close={regime['close']} ma200={regime['ma200']} ok={regime['ok']}", flush=True)
 
-    if live:
+    panel_path = Path(args.panel_cache) if args.panel_cache else (cfg.PANEL_FILE if cfg.PANEL_FILE.exists() else None)
+    use_panel = bool(panel_path and panel_path.exists() and not args.cache_dir)
+
+    if live and not use_panel:
         ready = _probe_ready(T, cache_dir)
         tries = 0
         while not ready and tries < 2:
@@ -189,13 +193,39 @@ def main() -> None:
         universe = universe[: args.limit]
         print(f"[warn] --limit {args.limit}，只扫描前 {len(universe)} 只（仅测试）", flush=True)
 
-    # 台账里的票（含已离场/观察）也要取数据，用于更新；不在 universe 的补进来
-    ledger_codes = sorted(set(ledger_df["code"].astype(str).str.zfill(6))) if not ledger_df.empty else []
-    uni_codes = {r["code"] for r in universe}
-    extra = [{"code": c, "name": ""} for c in ledger_codes if c not in uni_codes]
-    fetch_list = universe + extra
-    data_by_code = data.fetch_universe(fetch_list, _start(T, cfg.FETCH_DAYS), T,
-                                       threads=args.threads, cache_dir=cache_dir)
+    # 数据：优先用 panel 历史缓存 + 每日新浪批量快照；没有 panel 时退回逐只抓取
+    if use_panel:
+        panel = data.load_panel(panel_path)
+        print(f"[data] panel {len(panel)} codes from {panel_path}", flush=True)
+        if live and not args.limit:
+            codes = list(panel.keys())
+            quotes = data.batch_quotes(codes, threads=args.threads)
+            ready = sum(1 for q in quotes.values() if q.get("date") == T)
+            tries = 0
+            while ready < 100 and tries < 2:
+                print(f"[warn] 批量快照未更新到 {T}（ready={ready}），60s 后重试 {tries+1}/2", flush=True)
+                time.sleep(60)
+                quotes = data.batch_quotes(codes, threads=args.threads)
+                ready = sum(1 for q in quotes.values() if q.get("date") == T)
+                tries += 1
+            if ready < 100:
+                msg = f"## {T} 收盘\n\n批量行情未更新，今日暂停选股。"
+                print(msg)
+                if cfg.PUSH_ENABLED:
+                    push.send(cfg.PUSH_TITLE, msg)
+                return
+            panel, n_up = data.update_panel(panel, quotes, T)
+            data.save_panel(panel, panel_path, keep_rows=cfg.PANEL_KEEP_ROWS)
+            print(f"[data] panel update {n_up} codes, batch ready={ready}", flush=True)
+        data_by_code = panel
+    else:
+        # 台账里的票（含已离场/观察）也要取数据，用于更新；不在 universe 的补进来
+        ledger_codes = sorted(set(ledger_df["code"].astype(str).str.zfill(6))) if not ledger_df.empty else []
+        uni_codes = {r["code"] for r in universe}
+        extra = [{"code": c, "name": ""} for c in ledger_codes if c not in uni_codes]
+        fetch_list = universe + extra
+        data_by_code = data.fetch_universe(fetch_list, _start(T, cfg.FETCH_DAYS), T,
+                                           threads=args.threads, cache_dir=cache_dir)
 
     # 1) 先更新已有台账（入场/离场/收益/5日）
     work = lg.update(work, data_by_code, T, calendar, idx)
@@ -294,7 +324,8 @@ def main() -> None:
     lines.append(review_text)
     lines.append("---")
     lines.append("研究/纸面跟踪，不构成投资建议。T+1 开盘买；涨停/停牌跳过；"
-                 "死叉/7% 止损次日开盘，40 日时间止损当日收盘。数据源：新浪 hfq（当日收盘后）。")
+                 "死叉/7% 止损次日开盘，40 日时间止损当日收盘。"
+                 "价格为新浪 hfq 复权价（与行情软件原始价不同）；数据源为 hfq 历史缓存 + 当日新浪批量快照。")
     content = "\n".join(lines)
 
     report_path = cfg.REPORT_DIR / (f"{T}.md" if live else (f"test_{T}.md" if args.test else f"dryrun_{T}.md"))

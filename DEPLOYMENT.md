@@ -164,6 +164,8 @@ VPS 不再依赖“某人记得去 ssh 部署”，而是一个幂等的同步�
 - 常规版：`~/regular_paper`，由 `deploy_vps.sh --app regular` 部署；
 - 趋势根据 Beta：`~/beta520`，由 `deploy_vps.sh --app beta520` 部署；
   交易日 16:45 由 VPS crontab 运行 `run_daily.py`，PushPlus 推送；
+  运行前需要一次性放置 `~/beta520/cache/panel.csv.gz`（hfq 历史缓存，部署不会覆盖），
+  每日只拉一次新浪批量快照；
 - 定时任务仍由 VPS crontab 管理（09:15 盘前 / 16:20 收盘 / 17:10 体检），
   部署脚本不改 crontab。
 - 代码同步：每交易日 08:45 / 15:45 由 `deploy/sync_from_github.sh` 从 GitHub 拉取

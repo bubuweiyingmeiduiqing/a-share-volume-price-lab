@@ -10,6 +10,9 @@ STATE_DIR = BASE / "state"
 LOG_DIR = BASE / "logs"
 REPORT_DIR = BASE / "reports"
 UNIVERSE_FILE = BASE / "universe.csv"
+CACHE_DIR = BASE / "cache"
+PANEL_FILE = CACHE_DIR / "panel.csv.gz"
+PANEL_KEEP_ROWS = 150
 
 # ---- 推送 ----
 PUSH_TITLE = "趋势根据 Beta"
@@ -42,3 +45,4 @@ EXCLUDE_BSE = False
 FETCH_DAYS = 160          # 个股取最近约 160 个自然日（约 110 根 K 线）
 INDEX_DAYS = 500          # 沪深 300 取最近约 500 个自然日，够算 MA200
 THREADS = 8
+BATCH_THREADS = 8
