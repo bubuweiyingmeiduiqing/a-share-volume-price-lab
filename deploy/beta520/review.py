@@ -115,6 +115,7 @@ def build_review(ledger: pd.DataFrame, push_history: pd.DataFrame, block_n: int 
                          + (f"，胜率 {c1['win']*100:.1f}%，平均 {c1['avg']*100:+.2f}%" if c1 else ""))
     lines.append("- 口径：买入=信号次日开盘；5日=买入后第5个交易日收盘；"
                  "收益默认扣 0.3% 双边成本；研究信号含涨停/无空位的“影子入场”，组合可执行只算真正占空位的交易。")
+    lines.append("- 触发：每第 5 次推送复盘；满5日子集需入场后满5个交易日，第一次复盘可能为 0 样本。")
     lines.append("- 复盘纪律：样本 <30 笔时只看执行，不用 5 日结果调参数；重点看大盘过滤、批量日、"
                  "评分分布、可执行与研究的差距。")
     return "\n".join(lines)
