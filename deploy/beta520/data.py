@@ -130,17 +130,26 @@ def fetch_index(start: str, end: str, cache_dir: Path | None = None) -> pd.DataF
         return _read_csv(path, start, end)
 
     import akshare as ak
+    best = pd.DataFrame()
     last = None
-    for i in range(3):
-        try:
-            df = ak.stock_zh_index_daily(symbol="sh000300")
-            if df is None or df.empty:
-                return pd.DataFrame()
-            df = _norm(df)
-            return df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)
-        except Exception as e:  # noqa: BLE001
-            last = e
-            time.sleep(1.2 * (i + 1))
+    # 腾讯指数在 16:20 后通常已有当日；新浪 stock_zh_index_daily 会晚更新。
+    for fn in (lambda: ak.stock_zh_index_daily_tx(symbol="sh000300"),
+               lambda: ak.stock_zh_index_daily(symbol="sh000300")):
+        for i in range(2):
+            try:
+                df = fn()
+                if df is None or df.empty:
+                    break
+                df = _norm(df)
+                df = df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)
+                if not df.empty and (best.empty or str(df["date"].max()) > str(best["date"].max())):
+                    best = df
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+                time.sleep(1.2 * (i + 1))
+    if not best.empty:
+        return best
     print(f"[warn] fetch index failed: {last}")
     return pd.DataFrame()
 
