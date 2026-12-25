@@ -59,9 +59,8 @@ def _fmt_ret(x) -> str:
 def _top_table(top, executable_codes, held_codes, trade_ok, slots) -> str:
     if not top:
         return "今日无原始形态信号。"
-    lines = ["| # | 代码 | 名称 | 评分 | 收盘(hfq) | 偏离% | 量比 | MA20斜率% | 20日波动% | 可买 |",
-             "|---:|---|---|---:|---:|---:|---:|---:|---:|---|"]
-    for i, s in enumerate(top, 1):
+    lines = []
+    for s in top:
         code = str(s["code"]).zfill(6)
         if not trade_ok:
             ex = "不买"
@@ -73,36 +72,32 @@ def _top_table(top, executable_codes, held_codes, trade_ok, slots) -> str:
             ex = "无空位"
         else:
             ex = "否"
-        name = str(s.get("name", "")).replace("|", "/")
-        lines.append(
-            f"| {i} | {code} | {name} | {s.get('score', 0):.1f} | {s.get('close', 0):.2f} | "
-            f"{s.get('dev', 0)*100:.2f} | {s.get('volr', 0):.2f} | {s.get('ma20_s3', 0)*100:.2f} | "
-            f"{s.get('vol20', 0)*100:.2f} | {ex} |"
-        )
+        name = str(s.get("name", ""))
+        lines.append(f"- **{code}** {name} ｜ 评分 {s.get('score', 0):.1f} ｜ "
+                     f"量比 {s.get('volr', 0):.2f} ｜ 可买：{ex}")
     return "\n".join(lines)
 
 
 def _holdings_table(hold: pd.DataFrame) -> str:
     if hold is None or hold.empty:
         return "无"
-    lines = ["| 代码 | 名称 | 入场日 | 买入价 | 最新价 | 收益(扣费) | 持有日 | 状态 |",
-             "|---|---|---|---:|---:|---:|---:|---|"]
+    lines = []
     for _, r in hold.iterrows():
         status = str(r.get("status", ""))
         if status == "exit_pending":
             status = f"待离场（{r.get('exit_reason','')}，{r.get('exit_date','')}开盘）"
-        lines.append(
-            f"| {r.get('code','')} | {str(r.get('name','')).replace('|','/')} | {r.get('entry_date','')} | "
-            f"{r.get('entry_px',0):.2f} | {r.get('last_px',0):.2f} | {_fmt_ret(r.get('ret_to_date_net'))} | "
-            f"{r.get('held_sessions',0):.0f} | {status} |"
-        )
+        elif status == "holding":
+            status = "持有"
+        lines.append(f"- **{r.get('code','')}** {r.get('name','')} ｜ 入场 {r.get('entry_date','')} ｜ "
+                     f"买 {r.get('entry_px',0):.2f} ｜ 现 {r.get('last_px',0):.2f} ｜ "
+                     f"{_fmt_ret(r.get('ret_to_date_net'))} ｜ 持 {r.get('held_sessions',0):.0f} 日 ｜ {status}")
     return "\n".join(lines)
 
 
 def _exits_table(ex: pd.DataFrame, T: str) -> str:
     if ex is None or ex.empty:
         return "无"
-    lines = ["| 代码 | 名称 | 原因 | 信号日 | 动作 |", "|---|---|---|---|---|"]
+    lines = []
     for _, r in ex.iterrows():
         status = str(r.get("status", ""))
         reason = str(r.get("exit_reason", ""))
@@ -110,11 +105,12 @@ def _exits_table(ex: pd.DataFrame, T: str) -> str:
             action = f"次日开盘卖"
         elif reason == "time_close":
             action = "今日收盘卖（时间止损）"
-        elif str(r.get("exit_signal_date", "")) == T:
+        elif str(r.get("exit_date", "")) == T:
             action = "今日开盘已卖"
         else:
             action = "已离场"
-        lines.append(f"| {r.get('code','')} | {str(r.get('name','')).replace('|','/')} | {reason} | {r.get('exit_signal_date','')} | {action} |")
+        lines.append(f"- **{r.get('code','')}** {r.get('name','')} ｜ {reason} ｜ "
+                     f"信号 {r.get('exit_signal_date','')} ｜ {action}")
     return "\n".join(lines)
 
 
