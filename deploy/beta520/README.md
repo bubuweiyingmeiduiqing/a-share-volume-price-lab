@@ -87,6 +87,8 @@
 | `seed_panel.py` | 从逐只新浪 hfq CSV 生成 `cache/panel.csv.gz` |
 | `config.py` | 参数、标题、目录 |
 | `status.py` | 查看部署/推送/持仓状态 |
+| `security.py` | 运行前安全基线自检（代码/配置/权限/环境） |
+| `security_baseline.json` | 配置/权限/环境基线值（以及策略参数基线） |
 | `selftest.py` | 离线自检（真实 600548 2026-08-18 信号 fixture） |
 | `universe.csv` | 当前全 A 代码/名称（约 5,576 只） |
 | `state/` | 运行时：ledger.csv、push_history.csv、state.json |
@@ -164,6 +166,47 @@ EXCLUDE_BSE = True          # 排除北交所
 ```
 
 （默认全部关闭；开启后会先过滤股票池，再计算信号、批量信号数和观察池。）
+
+## 安全基线（每次运行前检查）
+
+`run_daily.py` 在抓数据/跑策略之前执行 `security.run_checks()`，LIVE 模式若不通过会**暂停选股**，
+并单独推送 `趋势根据 Beta` 异常消息；通过的正常推送顶部只有一行：
+
+```text
+- 安全基线：通过（代码✓ 配置✓ 权限✓ 环境✓；4/4）
+```
+
+四层基线：
+
+1. **代码**：`state/deploy_manifest.json` 记录部署时 GitHub commit 及所有 `.py`、
+   `security_baseline.json`、`universe.csv` 的 sha256；同时用 VPS 的
+   `~/a-share-volume-price-lab` Git clone 校验这些文件等于该 commit 的 blob，
+   且 commit 在 `origin/main` 上。部署清单缺失、文件被改、多出未登记 `.py` 都会失败。
+2. **配置**：`security_baseline.json` 的 `params` 逐项对比运行中的 `config`：
+   策略参数、风控阈值（7%/40日/MA200/批量阈值等）、成本、数据窗口、推送标题。
+   改参数时必须同时更新 `config.py` 和这个 JSON；`selftest.py` 会在部署前校验，
+   不一致会直接阻止部署。
+3. **权限**：运行账号/组必须是 `ubuntu`/`ubuntu`，app 目录与文件 owner/group 正确，
+   不允许 world-writable、不允许符号链接；允许 ubuntu 组写（当前部署模式 664/775）。
+   app 目录必须是 `/home/ubuntu/beta520`，运行时目录 `state/cache/logs/reports` 必须存在。
+4. **环境**：Python 3.12.3（CPython，`/usr/bin/python3`）、akshare 1.18.64、
+   pandas 3.0.3、numpy 2.4.6。
+
+查看/人工体检：
+
+```bash
+cd ~/beta520
+python3 security.py      # 打印 4 层结果，失败退出 1
+python3 status.py        # 含最近一次 security_report 摘要
+```
+
+基线不是自动跟随环境的：以后**换 VPS/账号/升级依赖/改策略参数**时，必须同步改
+`security_baseline.json`（以及 `config.py`/`requirements.txt`），提交、推送、重新部署。
+如果只在 VPS 上手改代码/参数/权限，运行前检查会失败、当天暂停并推送异常，
+详情写入 `state/security_report.json`。
+
+> 这是进程内自检，能捕获未走 GitHub 部署的漂移、误改和权限/环境漂移；
+> 拥有 app 写权限的人理论上可以同时改检查代码，不能替代 SSH/OS 账号隔离与审计日志。
 
 ## 与 GitHub / 部署的关系
 

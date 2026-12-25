@@ -151,7 +151,7 @@ deploy_one() {
     log "[$app] import 检查"
     local import_check="import run_daily"
     [ "$app" = "regular" ] && import_check="import run_daily, deploy_check, beta"
-    [ "$app" = "beta520" ] && import_check="import run_daily, review, strategy, data, push, ledger, status"
+    [ "$app" = "beta520" ] && import_check="import run_daily, review, strategy, data, push, ledger, status, security"
     [ "$app" = "workbench" ] && import_check="import run_daily, wb.indicators, wb.ai, wb.sentiment_gate, wb.breadth, wb.leader, wb.pullback, wb.exit_mgmt, wb.rotation, wb.prediction, wb.performance, wb.stock_data, wb.sentiment_monitor, wb.valuation"
     if ! ( cd "$dst" && python3 -c "$import_check" ); then
         log "[$app] import 失败，回滚"
@@ -198,6 +198,11 @@ for rel in ("config/regular_v1.yaml", "config/regular_CHANGELOG.md"):
     p = dst / rel
     if p.exists():
         config_files[rel] = sha(p)
+baseline_files = {}
+for rel in ("security_baseline.json", "universe.csv"):
+    p = dst / rel
+    if p.exists():
+        baseline_files[rel] = sha(p)
 
 manifest = {
     "app": app,
@@ -208,11 +213,12 @@ manifest = {
     "host": socket.gethostname(),
     "files": files,
     "config_files": config_files,
+    "baseline_files": baseline_files,
 }
 (dst / "state").mkdir(parents=True, exist_ok=True)
 (dst / "state" / "deploy_manifest.json").write_text(
     json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-print(f"[deploy] 清单：{len(files)} 个 .py + {len(config_files)} 个 config")
+print(f"[deploy] 清单：{len(files)} 个 .py + {len(config_files)} 个 config + {len(baseline_files)} 个基线文件")
 PY
 
     log "[$app] 完成：$HASH -> $dst"

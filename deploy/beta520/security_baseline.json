@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "app": "beta520",
+  "updated_at": "2026-12-25",
+  "code": {
+    "manifest": "state/deploy_manifest.json",
+    "git_clone": "/home/ubuntu/a-share-volume-price-lab",
+    "repo_subdir": "deploy/beta520",
+    "require_git": true
+  },
+  "params": {
+    "MAX_PICKS": 10,
+    "N_SLOTS": 10,
+    "BATCH_LIMIT": 300,
+    "MARKET_MA": 200,
+    "MA20_SLOPE_MIN": -0.007,
+    "VOL20_MAX": 0.025,
+    "STAB_ABS_MAX": 0.03,
+    "STAB_RANGE_MAX": 0.07,
+    "STAB_UP_MAX": 0.05,
+    "DD20_MIN": -0.05,
+    "MIN_HISTORY": 60,
+    "HARD_STOP": 0.07,
+    "MAX_HOLD": 40,
+    "EVAL_DAYS": 5,
+    "COST_SIDE": 0.0015,
+    "MIN_AMOUNT20": null,
+    "EXCLUDE_ST": false,
+    "EXCLUDE_BSE": false,
+    "FETCH_DAYS": 160,
+    "INDEX_DAYS": 500,
+    "PANEL_KEEP_ROWS": 150,
+    "PUSH_TITLE": "趋势根据 Beta"
+  },
+  "permissions": {
+    "run_user": "ubuntu",
+    "run_group": "ubuntu",
+    "app_dir": "/home/ubuntu/beta520",
+    "allow_group_write": true,
+    "forbid_world_write": true,
+    "forbid_symlinks": true,
+    "runtime_dirs": ["state", "cache", "logs", "reports"]
+  },
+  "environment": {
+    "python_version": "3.12.3",
+    "python_executable": "/usr/bin/python3",
+    "python_implementation": "CPython",
+    "dependencies": {
+      "akshare": "1.18.64",
+      "pandas": "3.0.3",
+      "numpy": "2.4.6"
+    }
+  }
+}

@@ -6,6 +6,7 @@ import pandas as pd
 
 import ledger
 import review
+import security
 import strategy
 
 
@@ -67,6 +68,13 @@ def main() -> None:
     text = review.build_review(led, ph, block_n=5)
     assert "5日统计" in text
     assert "成功率" in text
+
+    baseline, err = security.load_baseline()
+    assert baseline is not None, err
+    assert security.check_config_values(baseline["params"]) == []
+    bad = dict(baseline["params"])
+    bad["HARD_STOP"] = 0.08
+    assert security.check_config_values(bad), "配置基线偏差未被检测"
     print("[selftest] OK")
 
 

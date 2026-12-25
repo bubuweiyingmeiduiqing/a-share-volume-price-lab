@@ -21,6 +21,7 @@ import data
 import ledger as lg
 import push
 import review as rv
+import security
 import strategy
 
 
@@ -148,6 +149,23 @@ def main() -> None:
     live = not (args.test or args.dry_run or args.no_push)
     cache_dir = Path(args.cache_dir) if args.cache_dir else None
     print(f"[run] T={T} next={next_T} live={live} cache={cache_dir}", flush=True)
+
+    # 安全基线：在抓数据/跑策略之前执行；live 不通过则暂停选股并推送异常
+    sec = security.run_checks()
+    print(f"[security] {sec['summary']}", flush=True)
+    if live:
+        security.write_report(sec)
+    if live and not sec["ok"]:
+        detail = []
+        for key, label in security.LABELS:
+            for f in sec["checks"].get(key, {}).get("failures", [])[:3]:
+                detail.append(f"- {label}：{f}")
+        msg = "\n".join([f"## 安全基线异常 · {T}", f"- {sec['summary']}"] + detail +
+                        ["", "今日选股已暂停；请检查后重新部署。"])
+        print(msg)
+        if cfg.PUSH_ENABLED:
+            push.send(security.EXPECTED_TITLE, msg)
+        return
 
     idx = _index_ready(T, cache_dir)
     if idx.empty or str(idx["date"].max()) < T:
@@ -292,6 +310,7 @@ def main() -> None:
 
     # 6) 推送内容
     lines = [f"## {T} 收盘 · 520优化版"]
+    lines.append(f"- {sec['summary']}")
     if args.test:
         lines.append("> 测试回放：不写入台账/状态")
     elif args.dry_run or args.no_push:

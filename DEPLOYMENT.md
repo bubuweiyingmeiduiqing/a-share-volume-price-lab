@@ -70,7 +70,7 @@ cd ~/a-share-volume-price-lab
 3. 备份运行目录代码；
 4. `rsync` 代码到运行目录，保留 `state/cache/logs/reports/demo`；
 5. 做 import 检查，失败自动回滚；
-6. 写 `state/deploy_manifest.json`（commit + 每个 `.py` / 配置的 sha256）。
+6. 写 `state/deploy_manifest.json`（commit + 每个 `.py` / 配置 / `security_baseline.json`、`universe.csv` 的 sha256）。
 
 > 部署脚本本身也在仓库里。要改部署逻辑，先 commit/push，再在 VPS clone 里
 > `git pull --ff-only` 后运行新脚本。**不要直接在 VPS 上改 `deploy_vps.sh`。**
@@ -166,6 +166,8 @@ VPS 不再依赖“某人记得去 ssh 部署”，而是一个幂等的同步�
   交易日 16:45 由 VPS crontab 运行 `run_daily.py`，PushPlus 推送；
   运行前需要一次性放置 `~/beta520/cache/panel.csv.gz`（hfq 历史缓存，部署不会覆盖），
   每日只拉一次新浪批量快照；
+  每次运行前执行 `security.py` 安全基线（代码/配置/权限/环境），失败会暂停推送；
+  基线值在 `deploy/beta520/security_baseline.json`，与 config 不一致时部署自检会失败；
 - 定时任务仍由 VPS crontab 管理（09:15 盘前 / 16:20 收盘 / 17:10 体检），
   部署脚本不改 crontab。
 - 代码同步：每交易日 08:45 / 15:45 由 `deploy/sync_from_github.sh` 从 GitHub 拉取

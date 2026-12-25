@@ -21,6 +21,15 @@ def main() -> None:
         print("deploy manifest: 无")
     sp = cfg.STATE_DIR / "state.json"
     print("state", sp.read_text(encoding="utf-8").strip() if sp.exists() else "无")
+    secp = cfg.STATE_DIR / "security_report.json"
+    if secp.exists():
+        try:
+            sec = json.loads(secp.read_text(encoding="utf-8"))
+            print("security", sec.get("summary"), sec.get("checked_at"))
+        except Exception:
+            print("security report 解析失败")
+    else:
+        print("security: 尚无报告")
     lp = cfg.STATE_DIR / "ledger.csv"
     if lp.exists():
         df = pd.read_csv(lp)
