@@ -23,6 +23,15 @@
 
 from __future__ import annotations
 
+# Check manual launches and child retries before loading application modules.
+if __name__ == "__main__":
+    import os as _os
+    import sys as _sys
+    _gate = _os.path.expanduser("~/.local/bin/rg-auto")
+    if _os.path.isfile(_os.path.expanduser("~/.config/runguard/managed")):
+        if _os.spawnv(_os.P_WAIT, _gate, [_gate, "preflight", _os.path.abspath(__file__), *_sys.argv[1:]]):
+            raise SystemExit(2)
+
 import argparse
 import json
 import sys

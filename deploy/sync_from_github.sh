@@ -82,6 +82,13 @@ except Exception:
 PY
 }
 
+RG="$HOME/.local/bin/rg-auto"
+managed=0
+if [ -f "$HOME/.config/runguard/managed" ] && [ "$DRY_RUN" = 0 ]; then
+    [ -x "$RG" ] || die "RunGuard launcher missing"
+    managed=1
+fi
+fail=0
 need=()
 for app in regular beta520 workbench; do
     case "$APP" in all|"$app") ;; *) continue ;; esac
@@ -92,6 +99,11 @@ for app in regular beta520 workbench; do
     esac
     cur="$(manifest_commit "$dst" 2>/dev/null || true)"
     if [ "$cur" = "$HASH" ]; then
+        if [ "$managed" = 1 ] && ! "$RG" check "$app"; then
+            log "[$app] RunGuard blocked; unchanged commit cannot reapprove local files"
+            fail=1
+            continue
+        fi
         log "[$app] 清单已是 ${HASH}，跳过"
     else
         log "[$app] 清单 ${cur:-（无）} → ${HASH:0:7}，需要同步"
@@ -100,6 +112,7 @@ for app in regular beta520 workbench; do
 done
 
 if [ ${#need[@]} -eq 0 ]; then
+    [ "$fail" = 0 ] || exit 1
     log "全部已同步，无需操作"
     exit 0
 fi
@@ -112,8 +125,10 @@ bark_event() {
     python3 deploy/regular_paper/bark_notify.py "$1" "$HASH" "$2" || log "Bark 通知异常，部署继续"
 }
 bark_event update "${need[*]}"
-fail=0
 for app in "${need[@]}"; do
+    if [ "$managed" = 1 ] && [ -e "$HOME/.config/runguard/.runguard/$app.json" ]; then
+        "$RG" check "$app" || log "[$app] drift detected; repairing via a full Git deployment"
+    fi
     log "[$app] 调 deploy_vps.sh --app $app --commit $HASH"
     if ! ./deploy/deploy_vps.sh --app "$app" --commit "$HASH" ${extra[@]+"${extra[@]}"}; then
         log "[$app] 同步失败（deploy_vps.sh 已尝试自动回滚）；继续处理下一个 app"
@@ -127,7 +142,11 @@ for app in "${need[@]}"; do
         if [ "$(manifest_commit "$dst")" = "$HASH" ]; then
             bark_event success "$app"
             if [ "$app" = regular ] && [ -f "$dst/ops_center.py" ]; then
-                (cd "$dst" && python3 ops_center.py) || log "管理页刷新失败"
+                if [ "$managed" = 1 ]; then
+                    "$RG" run "$app" -- /usr/bin/python3 ops_center.py || log "管理页刷新失败"
+                else
+                    (cd "$dst" && python3 ops_center.py) || log "管理页刷新失败"
+                fi
             fi
         else
             log "[$app] 部署清单不匹配"
