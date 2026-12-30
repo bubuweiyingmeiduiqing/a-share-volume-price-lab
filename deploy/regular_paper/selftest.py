@@ -44,6 +44,7 @@ import webboard as wb
 import strategy as stg
 import synthetic as sy
 from test_beta import BetaTest
+from test_quality7 import SevenTests
 from config import ConfigError, Params, load_params
 
 

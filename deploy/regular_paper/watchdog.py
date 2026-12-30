@@ -314,6 +314,16 @@ def main() -> int:
         traceback.print_exc()
         return 1
 
+    finally:
+        # Normal cron only. The separate monitor must never change the main job's result.
+        if (not a.no_push and not a.date and not a.state_dir and not a.report_dir
+                and not a.no_retry):
+            try:
+                import quality7
+                quality7.scheduled(load_params(), STATE_DIR, retry=True)
+            except Exception as exc:
+                print("[quality7] isolated failure", type(exc).__name__)
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
