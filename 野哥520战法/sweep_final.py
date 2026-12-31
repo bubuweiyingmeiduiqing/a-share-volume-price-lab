@@ -12,6 +12,7 @@ from dataclasses import replace
 import pandas as pd
 
 import core
+from run_final import period
 
 PERIODS = {
     "1415": ("2014-01-01", "2015-12-31"),
@@ -45,7 +46,7 @@ def main():
         row = dict(label=label, slope=slope, vol=vol, cagr=st["cagr"], sharpe=st["sharpe"],
                    mdd=st["max_dd"], n=len(tr), port=len(hold))
         for k, (a, b) in PERIODS.items():
-            s = eq[(eq.index >= a) & (eq.index <= b)]
+            s = period(eq, a, b)
             pst = core.perf_stats(s)
             row[f"p_{k}_cagr"] = pst.get("cagr")
             row[f"p_{k}_sharpe"] = pst.get("sharpe")

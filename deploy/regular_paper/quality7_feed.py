@@ -34,6 +34,15 @@ def bars(rows, day):
 
 
 def history(code, day):
+    from market_source import adjusted
+    backup, name = reference(code, day)
+    main = adjusted(code, day, backup, code in ETF)
+    if main is None:
+        return backup, name
+    return main, ("同花顺ETF前复权" if code in ETF else "同花顺后复权") + "，复核 " + name
+
+
+def reference(code, day):
     sh = code[0] in '56'
     try:
         r = request('https://push2his.eastmoney.com/api/qt/stock/kline/get',
@@ -67,14 +76,17 @@ def profit_risk(code, rows, day):
         if not disclosed or pd.Timestamp(disclosed).date() > day or end > day:
             continue
         v = float(row['PARENT_NETPROFIT'])
-        if math.isfinite(v):
-            values[pd.Period(end, freq='Q')] = v
+        if not math.isfinite(v):
+            raise ValueError('invalid profit')
+        values[pd.Period(end, freq='Q')] = v
     if not values or (day-max(values).end_time.date()).days > 210:
         raise ValueError('stale financials')
     latest = max(values)
     current = values[latest]
     if current < 0:
         return [(str(latest), f'{latest} 年内累计归母净利润为负（{current/1e8:.2f} 亿元）')]
+    if not {latest-1, latest-4, latest-5} <= values.keys():
+        raise ValueError('incomplete reporting history')
     declines = []
     for q in [latest-1, latest]:
         if values[q-4] <= 0:
@@ -121,7 +133,14 @@ def announcements(code, org, day):
             sortName='',sortType='',isHLtitle='true'))
         if 'announcements' not in result or (not result['announcements'] and result.get('totalAnnouncement',0)):
             raise ValueError('disclosure response invalid')
-        items.extend(result['announcements'] or [])
+        page_rows = result['announcements'] or []
+        if not page_rows and result.get('totalAnnouncement') != 0:
+            raise ValueError('unknown disclosure coverage')
+        if any(str(row.get('secCode')) != code for row in page_rows):
+            raise ValueError('wrong disclosure issuer')
+        items.extend(page_rows)
         if not result.get('hasMore'):
+            if result.get('totalAnnouncement', len(items)) != len(items):
+                raise ValueError('incomplete disclosure coverage')
             return risks(code, items, day)
     raise ValueError('incomplete announcement pages')

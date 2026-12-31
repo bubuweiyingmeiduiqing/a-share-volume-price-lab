@@ -11,6 +11,11 @@ import strategy
 
 
 def main() -> None:
+    import unittest
+    from test_p0_520 import Paper520Tests
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(Paper520Tests)
+    if not unittest.TextTestRunner().run(suite).wasSuccessful():
+        raise SystemExit(1)
     df = pd.read_csv("selftest_fixture.csv")
     f = strategy.features(df, "2026-08-18")
     assert f is not None, "fixture features is None"
@@ -67,7 +72,9 @@ def main() -> None:
     ])
     text = review.build_review(led, ph, block_n=5)
     assert "5日统计" in text
-    assert "成功率" in text
+    assert "净收益为正占比" in text
+    assert "模拟委托 1 笔，已成交 1 笔" in text
+    assert "已平仓 1 笔，胜率 **100.0%**" in text
 
     baseline, err = security.load_baseline()
     assert baseline is not None, err

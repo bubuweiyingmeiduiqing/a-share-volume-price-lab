@@ -11,6 +11,11 @@ import config as cfg
 def is_clean(df: pd.DataFrame) -> bool:
     if df is None or df.empty:
         return False
+    if (not df.date.is_unique or not df.date.is_monotonic_increasing
+            or not np.isfinite(df[["open","high","low","close","volume"]].values).all()
+            or (df.high < df[["open","low","close"]].max(axis=1)).any()
+            or (df.low > df[["open","close"]].min(axis=1)).any()):
+        return False
     if (df[["open", "high", "low", "close"]] <= 0).any().any():
         return False
     r = df["close"].pct_change().abs()

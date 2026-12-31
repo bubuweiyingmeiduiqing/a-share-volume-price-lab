@@ -296,12 +296,7 @@ def orders(a, market, regime, params, nxt, mult, trace=None, board=None):
     return book
 
 
-def defer(a, pos, price, date, reason, params, shares=None):
-    # Never replace a queued liquidation with a smaller exit.
-    n = shares or pos["shares"]
-    if n >= pos.get("exit", {}).get("shares", 0):
-        pos["exit"] = dict(shares=n, reason=reason, date=date)
-    return {"action": "次日卖出", "code": pos["code"]}
+defer = pf.defer
 
 
 def execute(a, plan, market, params):
@@ -445,18 +440,19 @@ def review(b):
     return "\n".join(out + ["- " + note for note in b["notes"]])
 
 
-def step(old, market, regime, params, nxt, board=None):
+def step(old, market, regime, params, nxt, board=None, quotes=None):
     date = market.date
     a = old["account"] if old else pf.new_account(params)
     previous = old["plan"] if old else {}
     if old and previous["for_date"] and previous["for_date"] != date:
         raise ValueError("Beta 缺交易日，请按时间顺序补算")
     # Never let the current liquidity ranking erase an existing position.
-    quotes = copy.copy(market)
-    quotes.bars = market.bars.copy()
+    fetch = quotes is None
+    quotes = quotes or copy.copy(market)
+    quotes.bars = quotes.bars.copy()
     for p in a["positions"] + previous.get("buys", []):
         code = p["code"]
-        if quotes.bar(code) is None and market.source == "akshare":
+        if fetch and quotes.bar(code) is None and market.source == "akshare":
             try:
                 quotes.bars[code] = dm.daily(code, date)
             except Exception:
@@ -486,7 +482,7 @@ def step(old, market, regime, params, nxt, board=None):
     return dict(account=a, plan=plan, notes=notes, date=date, research=observations)
 
 
-def close(state, reports, market, regime, params, nxt, board=None):
+def close(state, reports, market, regime, params, nxt, board=None, quotes=None):
     root = Path(state) / BOOK_DIR
     dest = Path(reports) / BOOK_DIR
     for folder in (root, dest):
@@ -497,7 +493,7 @@ def close(state, reports, market, regime, params, nxt, board=None):
         if b and b["date"] > market.date:
             raise ValueError("禁止倒序结算")
         if not b or b["date"] != market.date:
-            b = step(b, market, regime, params, nxt, board)
+            b = step(b, market, regime, params, nxt, board, quotes)
             payload = encode(dict(book=b, sha256=hashlib.sha256(encode(b)).hexdigest()))
             atomic(root / (market.date + ".snapshot"), payload)
             atomic(root / "book.json", payload)

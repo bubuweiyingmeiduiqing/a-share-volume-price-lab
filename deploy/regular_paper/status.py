@@ -26,7 +26,7 @@ def main(state_dir=None) -> None:
     print(f"净值 {eq:,.2f}   累计 {s['total_ret']:+.2%}   最大回撤 {s['max_dd']:.2%}")
     print(f"现金 {a['cash']:,.0f}   持仓 {len(a['positions'])} 只   "
           f"仓位 {(eq - a['cash']) / eq:.0%}" if eq else "")
-    print(f"交易 {s['n_trades']} 笔   胜率 {s['win_rate']:.1%}   "
+    print(f"完整平仓 {s['n_trades']} 笔   胜率 {pf.win_text(s)}   "
           f"盈利因子 {pf.factor_text(s)}   平均单笔 {s['avg_ret']:+.2%}")
     print(f"未触发风险 {pf.open_risk(a):,.0f}（{pf.open_risk(a) / eq:.1%}）" if eq else "")
     print("-" * 70)
@@ -40,10 +40,10 @@ def main(state_dir=None) -> None:
                   f"{(cur / p['entry_price'] - 1):+7.2%}  止损 {p['stop']:.3f}  "
                   f"{p.get('industry', '')}")
 
-    tr = a["trades"]
+    tr = pf.closed_trades(a)
     if tr:
         print("-" * 70)
-        print("最近 15 笔：")
+        print("最近 15 笔完整平仓：")
         for t in tr[-15:]:
             print(f"  {t['date']} {t['code']} {t['name']:<6s} "
                   f"{eng_label(t.get('setup', ''))} {t['ret']:+7.2%}  {t['reason']}")

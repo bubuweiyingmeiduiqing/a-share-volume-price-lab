@@ -1,0 +1,5 @@
+legacy,candidate_rows,original_candidate_win_pct,closed,winners,closed_net_win_pct,ytd_pct,max_drawdown_pct
+base,388243,29.12,6947,2198,31.64,-22.22,-92.7
+death,388243,35.38,1975,655,33.16,-7.7,-78.36
+strict,232973,36.24,1648,562,34.1,2.67,-61.13
+optim,69471,36.84,991,399,40.26,10.64,-21.11

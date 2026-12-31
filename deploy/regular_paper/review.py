@@ -247,7 +247,7 @@ def build_review(params, state_dir, report_dir, close_count: int,
     L.append("### 1. 绩效")
     L.append("")
     L.append(f"- 净值 **{eq:,.0f}**（累计 {s['total_ret']:+.2%}）")
-    L.append(f"- 最大回撤 **{s['max_dd']:.2%}**｜胜率 {s['win_rate']:.0%}｜"
+    L.append(f"- 最大回撤 **{s['max_dd']:.2%}**｜胜率 {pf.win_text(s)}｜"
              f"盈利因子 {pf.factor_text(s)}｜平均单笔 {s['avg_ret']:+.2%}")
     L.append(f"- 平均盈利 {s['avg_win']:+.2%}｜平均亏损 {s['avg_loss']:+.2%}｜"
              f"未触发风险 {pf.open_risk(acct) / eq:.1%}" if eq else "")

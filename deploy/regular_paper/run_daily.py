@@ -33,6 +33,8 @@ if __name__ == "__main__":
             raise SystemExit(2)
 
 import argparse
+import copy
+import evidence
 import json
 import sys
 import traceback
@@ -85,100 +87,8 @@ def save_plan(plan: dict, path: Path) -> None:
 # 执行昨日计划
 # ---------------------------------------------------------------------------
 
-def execute_plan(acct: dict, plan: dict, date: str, market: dm.MarketData,
-                 params) -> list[dict]:
-    out: list[dict] = []
-    if not plan or plan.get("for_date") != date:
-        return out
-    if not plan.get("allow_new", False):
-        out.append({"action": "整体跳过", "reason": f"计划状态 {plan.get('state')} 不允许开新仓"})
-        return out
+from auction import prepare, execute as execute_plan
 
-    allow, cap_mult, why = pf.circuit(acct, date, params)
-    if not allow:
-        out.append({"action": "整体跳过", "reason": why})
-        return out
-
-    cap = float(plan.get("cap", 0.0))
-
-    decisions = stg.industry_decisions(plan.get("candidates", []), acct["positions"], plan, params)
-    for c, excluded in decisions:
-        if excluded:
-            out.append({"action": "跳过", "code": c["code"], "name": c["name"],
-                        "reason": excluded})
-            continue
-        if len(acct["positions"]) >= int(params.get("portfolio.slots")):
-            out.append({"action": "跳过", "code": c["code"], "name": c["name"],
-                        "reason": "槽位已满"})
-            continue
-        if plan.get("state") == "COLD":
-            cold_cap = int(params.get("portfolio.cold_max_positions"))
-            if len(acct["positions"]) >= cold_cap:
-                out.append({"action": "跳过", "code": c["code"], "name": c["name"],
-                            "reason": f"冰点深坑例外最多 {cold_cap} 只"})
-                continue
-        counts = stg.industry_counts(acct["positions"], plan)
-        reason = stg.industry_block(c, counts, int(params.get("portfolio.theme_cap")))
-        if reason:
-            out.append({"action": "跳过", "code": c["code"], "name": c["name"],
-                        "reason": reason})
-            continue
-
-        bar = market.bar(c["code"])
-        if bar is None:
-            out.append({"action": "跳过", "code": c["code"], "name": c["name"],
-                        "reason": "今日无行情（停牌？）"})
-            continue
-
-        prev_close = market.prev_close(c["code"])
-        if prev_close <= 0:
-            out.append({"action": "跳过", "code": c["code"], "name": c["name"],
-                        "reason": "无昨收"})
-            continue
-
-        ratio = ind.limit_ratio(c["code"], c["name"])
-        lp = ind.limit_up_price(prev_close, ratio)
-        if float(bar["open"]) >= lp - 0.011:
-            out.append({"action": "未成交", "code": c["code"], "name": c["name"],
-                        "reason": "一字/涨停开盘，买不进"})
-            continue
-
-        gap = float(bar["open"]) / prev_close - 1
-        if gap < float(c["gap_min"]):
-            out.append({"action": "未成交", "code": c["code"], "name": c["name"],
-                        "reason": f"开盘 {gap:+.2%} < {c['gap_min']:+.1%}，低开过度"})
-            continue
-        if gap > float(c["gap_max"]):
-            out.append({"action": "未成交", "code": c["code"], "name": c["name"],
-                        "reason": f"开盘 {gap:+.2%} > {c['gap_max']:+.1%}，不追高"})
-            continue
-        if gap > float(c.get("max_chase", params.get("entry.max_chase"))):
-            out.append({"action": "未成交", "code": c["code"], "name": c["name"],
-                        "reason": f"开盘 {gap:+.2%} > 硬性追高线"})
-            continue
-        if float(bar["open"]) <= float(c["stop"]):
-            out.append({"action": "未成交", "code": c["code"], "name": c["name"],
-                        "reason": "开盘已跌破计划止损"})
-            continue
-
-        r = pf.buy(acct, c, float(bar["open"]), date, cap, cap_mult, params,
-                       entry_regime=plan.get("state"))
-        if r.get("ok"):
-            pos = r["pos"]
-            out.append({"action": "买入", "code": c["code"], "name": c["name"],
-                        "setup": c["setup"], "price": round(pos["entry_price"], 3),
-                        "shares": pos["shares"], "amount": round(pos["cost_amount"], 2),
-                        "gap": round(gap, 4),
-                        "reason": f"{eng_label(c['setup'])} 开盘 {gap:+.1%}"})
-        else:
-            out.append({"action": "跳过", "code": c["code"], "name": c["name"],
-                        "reason": r.get("why", "")})
-    return out
-
-
-# ---------------------------------------------------------------------------
-# 日报
-# ---------------------------------------------------------------------------
 
 def _fmt_money(x: float) -> str:
     return f"{x:,.0f}"
@@ -339,13 +249,13 @@ def _review_section(date: str, market: dm.MarketData, params, res, acct: dict,
     else:
         L.append("- ✅ 推送、数据、净值记录均正常。")
 
-    cands = plan.get("candidates", []) if plan else []
+    cands = plan.get("orders", []) if plan else []
     if not res.allow_new:
         watch = "不开新仓，持仓按止损/移动止盈执行，不补仓不摊薄。"
     elif cands:
         watch = ("、".join(
-            f"{c['name']}({c['gap_min']:+.1%}~{c['gap_max']:+.1%})"
-            for c in cands[:4]) + " 的开盘触发区间。")
+            f"{c['name']}({c['shares']}股 ≤{c['limit']:.2f})"
+            for c in cands[:4]) + " 的竞价预留。")
     else:
         watch = "无候选，按纪律空仓/持有，不追高、不临时加仓。"
     L.append(f"- 明日关注：{watch}")
@@ -384,8 +294,8 @@ def build_report(date: str, market: dm.MarketData, params, res, acct: dict,
     L.append(f"现金 {_fmt_money(m['cash'])} | 持仓市值 {_fmt_money(m['mv'])} | "
              f"仓位 {(m['mv'] / eq if eq else 0):.0%} | 未触发风险 {m['open_risk'] / eq:.1%}"
              if eq else "")
-    L.append(f"最大回撤 {s['max_dd']:.2%} | 交易 {s['n_trades']} 笔 | "
-             f"胜率 {s['win_rate']:.0%} | 盈利因子 {pf.factor_text(s)} | "
+    L.append(f"最大回撤 {s['max_dd']:.2%} | 完整平仓 {s['n_trades']} 笔 | "
+             f"胜率 {pf.win_text(s)} | 盈利因子 {pf.factor_text(s)} | "
              f"平均单笔 {s['avg_ret']:+.2%}")
     L.append("")
 
@@ -405,6 +315,9 @@ def build_report(date: str, market: dm.MarketData, params, res, acct: dict,
 
     buys = [x for x in fills if x.get("action") == "买入"]
     sells = [x for x in settle_ev if x.get("action") in ("卖出", "减半")]
+    for pos in acct["positions"]:
+        if pos.get("exit"):
+            L.append(f"- 待卖 {pos['code']} {pos['exit']['shares']}股 {pos['exit']['reason']}，下一可成交开盘执行")
     L.append("**今日成交**")
     if not buys and not sells:
         L.append("- 无")
@@ -472,6 +385,46 @@ def build_report(date: str, market: dm.MarketData, params, res, acct: dict,
 # 主流程
 # ---------------------------------------------------------------------------
 
+def regular_step(market, params, acct, prev_plan, reg, quotes=None):
+    """Pure paper accounting path for both scheduled settlement and frozen replay."""
+    date = market.date
+    quotes = quotes or market
+    # 1) 昨日计划在今日开盘执行。只能用“昨天收盘已知”的状态与仓位上限。
+    if prev_plan.get("for_date") == date:
+        print(f"[info] 执行 {prev_plan.get('date')} 的计划："
+              f"{len(prev_plan.get('candidates', []))} 只候选，状态 {prev_plan.get('state')}")
+    exits = pf.execute_exits(acct, quotes, params)
+    fills = execute_plan(acct, prev_plan, date, quotes, params)
+
+    # 2) 今日收盘状态
+    reg, res = rg.update(market, params, reg)
+    print(f"[info] 状态 {res.state_cn} 温度 {res.heat:.1f} "
+          f"（{res.cap:.0%} 上限，{'可开仓' if res.allow_new else '不开仓'}）")
+
+    # 3) 结算持仓
+    for pos in acct["positions"]:
+        bar = quotes.bar(pos["code"])
+        if pos["entry_date"] == date and bar is not None and bar.low <= pos["stop"]:
+            pf.defer(acct, pos, None, date, "买入日触及止损，T+1", params)
+    settle_ev = exits + pf.settle(acct, date, quotes, res, params)
+    for e in settle_ev:
+        if e.get("action") in ("卖出", "减半", "洗盘持有", "跌停封死，卖出顺延"):
+            print(f"[info] {e['code']} {e['name']} {e['action']} "
+                  f"{e.get('reason', '')} {e.get('ret', 0):+.2%}")
+
+    # 4) 盯市
+    m = pf.mark(acct, date, quotes, params)
+
+    # 5) 明日计划
+    nxt = _next_date(date)
+    plan = stg.build_plan(market, res, params, acct["positions"])
+    plan["for_date"] = nxt
+    prepare(acct, plan, params)
+
+    acct["last_run"] = date
+    return reg, res, fills, settle_ev, m, plan, nxt
+
+
 def run(date: str | None = None, do_push: bool = True, params=None,
         force: bool = False, market: dm.MarketData | None = None,
         state_dir: Path | None = None, report_dir: Path | None = None) -> int:
@@ -499,31 +452,41 @@ def run(date: str | None = None, do_push: bool = True, params=None,
     reg = rg.load(reg_path)
     prev_plan = load_plan(plan_path)
 
-    # 1) 昨日计划在今日开盘执行。只能用“昨天收盘已知”的状态与仓位上限。
-    if prev_plan.get("for_date") == date:
-        print(f"[info] 执行 {prev_plan.get('date')} 的计划："
-              f"{len(prev_plan.get('candidates', []))} 只候选，状态 {prev_plan.get('state')}")
-    fills = execute_plan(acct, prev_plan, date, market, params)
-
-    # 2) 今日收盘状态
-    reg, res = rg.update(market, params, reg)
-    print(f"[info] 状态 {res.state_cn} 温度 {res.heat:.1f} "
-          f"（{res.cap:.0%} 上限，{'可开仓' if res.allow_new else '不开仓'}）")
-
-    # 3) 结算持仓
-    settle_ev = pf.settle(acct, date, market, res, params)
-    for e in settle_ev:
-        if e.get("action") in ("卖出", "减半", "洗盘持有", "跌停封死，卖出顺延"):
-            print(f"[info] {e['code']} {e['name']} {e['action']} "
-                  f"{e.get('reason', '')} {e.get('ret', 0):+.2%}")
-
-    # 4) 盯市
-    m = pf.mark(acct, date, market, params)
-
-    # 5) 明日计划
-    nxt = _next_date(date)
-    plan = stg.build_plan(market, res, params, acct["positions"])
-    plan["for_date"] = nxt
+    import beta
+    beta_ready = True
+    try:
+        old = beta.read(state_dir / beta.BOOK_DIR)
+    except Exception:
+        old, beta_ready = None, False
+    # Resolve positions missing from the scan before freezing, never inside replay.
+    required = acct["positions"] + prev_plan.get("orders", [])
+    if old:
+        required += old["account"]["positions"] + old["plan"].get("buys", [])
+    extra = {}
+    if market.source == "akshare":
+        for code in {p["code"] for p in required}:
+            if market.bar(code) is None and code not in market.quarantine:
+                try:
+                    from market_source import validate
+                    df = dm.daily(code, date)
+                    check = df[["open","high","low","close","volume"]].astype(float)
+                    check.index = pd.to_datetime(df.date, format="%Y%m%d")
+                    validate(check, pd.Timestamp(date))
+                    if len(df) >= 2 and str(df.date.iloc[-2]) == dm.prev_trade_date(date):
+                        extra[code] = df
+                except Exception:
+                    pass
+    quotes = copy.copy(market)
+    quotes.bars = {**market.bars, **extra}
+    try:
+        calendar = dm.trade_dates()
+    except Exception:
+        calendar = []
+    payload = evidence.inputs(market,params,copy.deepcopy(acct),prev_plan,
+                              copy.deepcopy(reg),old,calendar)
+    payload.update(extra={c:evidence.frame(d) for c,d in extra.items()}, beta_ready=beta_ready)
+    reg,res,fills,settle_ev,m,plan,nxt = regular_step(
+        market,params,acct,prev_plan,reg,quotes)
 
     # 5b) 收盘研究看板：先落库/出网页，再把链接写进日报与推送
     board_data: dict = {}
@@ -534,6 +497,13 @@ def run(date: str | None = None, do_push: bool = True, params=None,
         except Exception as e:  # noqa: BLE001
             print(f"[warn] 看板数据采集失败：{e}")
             board_data = {}
+    payload["board"] = {k:board_data.get(k) for k in (
+        "date","historical","sector_error","leader_error","sectors_all","leaders_all")}
+    snapshot = evidence.freeze(state_dir,payload)
+    counts = evidence.counts(acct,plan,fills,date)
+    output = evidence.sha(evidence.encode(dict(account=acct,plan=plan,regime=reg,counts=counts)))
+    evidence.record(state_dir,date,stage="prepared",snapshot=snapshot,
+                    identity=payload["identity"],counts=counts,regular_hash=output)
     if board_data:
         board_data["trades"] = [
             {"code": x.get("code"), "name": x.get("name"), "action": x.get("action"),
@@ -565,6 +535,7 @@ def run(date: str | None = None, do_push: bool = True, params=None,
     plan["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     plan["elapsed_sec"] = round((datetime.now() - started).total_seconds(), 1)
     save_plan(plan, plan_path)
+    evidence.record(state_dir,date,stage="regular_settled",snapshot=snapshot,regular_hash=output)
 
     report = build_report(date, market, params, res, acct, plan, fills, settle_ev, m,
                           prev_plan=prev_plan, state_dir=state_dir,
@@ -572,7 +543,10 @@ def run(date: str | None = None, do_push: bool = True, params=None,
                           board_url=board_url)
     try:
         import beta
-        report += beta.close(state_dir, report_dir, market, res, params, nxt, board=board_data)
+        report += beta.close(state_dir, report_dir, market, res, params, nxt, board=payload["board"], quotes=quotes)
+        current_beta = beta.read(state_dir / beta.BOOK_DIR)
+        evidence.record(state_dir,date,stage="beta_settled",snapshot=snapshot,
+                        beta_hash=evidence.sha(evidence.encode(current_beta)))
         if do_push and market.source == "akshare":
             try:
                 import bark_notify
@@ -580,8 +554,12 @@ def run(date: str | None = None, do_push: bool = True, params=None,
             except Exception as exc:
                 print("[Bark] 收盘通知异常", type(exc).__name__)
     except Exception as exc:
+        evidence.record(state_dir,date,stage="beta_failed",snapshot=snapshot,error=type(exc).__name__)
         print(f"[beta] {exc!r}")
         report += f"\n\n**Beta 暂停** {type(exc).__name__}，请核对独立账本和行情。"
+    report += (f"\n\n常规盘｜候选 {counts['signals']}，次日委托 {counts['next_orders']}，"
+               f"今日买入 {counts['buys']}，卖出 {counts['sell_fills']}，完整平仓 {counts['round_trips']}。"
+               f"\n回放 {snapshot[:12]} · {payload['identity']['model']}")
     report += wb.ops_link(params, state_dir)
     (report_dir / f"{dm.dash(date)}.md").write_text(report, encoding="utf-8")
     print(report)

@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 import core
+from run_final import period
 
 PERIODS = {
     "14-15": ("2014-01-01", "2015-12-31"),
@@ -25,7 +26,7 @@ PERIODS = {
 def period_stats(eq):
     out = {}
     for name, (a, b) in PERIODS.items():
-        s = eq[(eq.index >= a) & (eq.index <= b)]
+        s = period(eq, a, b)
         st = core.perf_stats(s)
         out[name] = (st.get("cagr"), st.get("sharpe"), st.get("max_dd"))
     return out

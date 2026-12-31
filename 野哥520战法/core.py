@@ -3,8 +3,7 @@
 Conventions
 -----------
 * Signal is confirmed at T close; entry is T+1 open (next market session).
-* Exit signal at S close; exit at S+1 open.  Exception: the 40-trading-day time
-  stop exits at the close of the 40th day (matches the article's 慧辰股份 example).
+* Exit signal at S close; exit at S+1 open.  The time stop also queues for the next tradable open.
 * Before the golden cross, a 5-day MA turn-down is the "认错" exit; after the
   cross, any turn-down exits and a death cross is the final exit.
 * Hard stop: close <= buy_price * (1 - 7%) -> next open.
@@ -65,7 +64,7 @@ class Params:
     exit_on_death_cross: bool = True
     exit_at_cross: bool = False            # pure arbitrage: sell on the golden cross
     profit_target: float | None = None     # e.g. 0.10
-    time_stop_at_close: bool = True
+    time_stop_at_close: bool = False  # retired, not used for new fills
     # ---- execution ----
     entry_delay: int = 1                   # 1 = next open (doc), 2 = delayed-entry test
     buy_cost: float = 0.0015
@@ -114,7 +113,7 @@ def _next_sell_row(open_ret: np.ndarray, limit: np.ndarray, j: int, n: int,
     """First row after j whose open is not limit-down (can actually sell)."""
     k = j + 1
     while k < n:
-        if not (open_ret[k] <= -(limit[k] - thr)):
+        if np.isfinite(open_ret[k]) and open_ret[k] > -(limit[k] - thr):
             return k
         k += 1
     return None
@@ -142,10 +141,13 @@ def _simulate_one(o, c, ma5, ma20, sess, oret, lim, i, p: Params, n: int):
         if ma5[j] > ma20[j]:
             crossed = True
         held = int(sess[j] - sess[e])  # 0 on the entry day
-        # 40-trading-day time stop: exit at close of the 40th day
         if held >= p.max_hold:
-            return dict(exit_idx=j, exit_px=c[j], exit_reason="time_close",
-                        exit_signal_row=j, held_sessions=held)
+            k = _next_sell_row(oret, lim, j, n, p.limit_up_threshold)
+            if k is None:
+                return dict(exit_idx=n-1, exit_px=c[-1], exit_reason="time_end",
+                            exit_signal_row=j, held_sessions=int(sess[-1]-sess[e]))
+            return dict(exit_idx=k, exit_px=o[k], exit_reason="time_open",
+                        exit_signal_row=j, held_sessions=int(sess[k]-sess[e]))
         # hard stop at close -> next open
         if c[j] <= buy * (1.0 - p.hard_stop):
             k = _next_sell_row(oret, lim, j, n, p.limit_up_threshold)
@@ -364,7 +366,24 @@ def apply_filters(tr: pd.DataFrame, sig_df: pd.DataFrame, market: pd.DataFrame,
 # ----------------------------------------------------------------------------
 # portfolio simulation
 # ----------------------------------------------------------------------------
-def simulate_portfolio(tr: pd.DataFrame, close_wide: pd.DataFrame, dates: pd.DatetimeIndex,
+def simulate_portfolio(tr, close_wide, dates, p, rank_col=None):
+    from register import trial, digest
+    from dataclasses import replace
+    if rank_col is not None:
+        p = replace(p, rank_by=rank_col)
+    import hashlib
+    trade_hash = hashlib.sha256(pd.util.hash_pandas_object(tr,index=False).values.tobytes()).hexdigest()
+    with trial(p,"portfolio",dict(candidates=trade_hash)) as result:
+        eq, daily, closed = _simulate_portfolio(tr,close_wide,dates,p)
+        nav = {k:None if isinstance(v,float) and not np.isfinite(v) else v
+               for k,v in perf_stats(eq).items()}
+        result.update(nav=nav,closed=len(closed),eligible=len(tr),
+                      equity_hash=digest(eq.tolist()),
+                      fills_hash=digest(pd.util.hash_pandas_object(closed,index=False).tolist()))
+        return eq, daily, closed
+
+
+def _simulate_portfolio(tr: pd.DataFrame, close_wide: pd.DataFrame, dates: pd.DatetimeIndex,
                        p: Params, rank_col: str | None = None) -> tuple[pd.Series, pd.DataFrame, pd.DataFrame]:
     """Equal-weight, max N concurrent positions, fractional shares.
 
@@ -398,7 +417,7 @@ def simulate_portfolio(tr: pd.DataFrame, close_wide: pd.DataFrame, dates: pd.Dat
     holdings_log = []
     prev_close_equity = p.initial_capital
     CLOSE_EXITS = {"time_close"}
-    HELD_TO_END = {"end", "ma5dn_end", "stop7_end", "death_end"}
+    HELD_TO_END = {reason for reason in trades.exit_reason.unique() if reason.endswith("end")}
 
     for d in dates:
         # --- exits at the open (cash becomes available for today's open entries)
@@ -508,6 +527,10 @@ def perf_stats(eq: pd.Series, benchmark: pd.Series | None = None, rf: float = 0.
 def trade_stats(tr: pd.DataFrame, label: str = "") -> dict:
     if len(tr) == 0:
         return {}
+    if "exit_reason" in tr:
+        tr = tr[~tr.exit_reason.str.endswith("end")]
+    if tr.empty:
+        return {"n_trades": 0}
     r = tr["net_ret"]
     wins = r > 0
     gross_wins = r[wins].sum()

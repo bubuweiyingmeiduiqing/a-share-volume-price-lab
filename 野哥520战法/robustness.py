@@ -8,6 +8,7 @@ import pandas as pd
 from scipy import stats
 
 import core
+from run_final import period
 from run_final import OPT
 
 PERIODS = {
@@ -29,7 +30,7 @@ def pstats(eq, periods=None):
     }
     out = {}
     for name, (a, b) in periods.items():
-        s = eq[(eq.index >= a) & (eq.index <= b)]
+        s = period(eq, a, b)
         out[name] = core.perf_stats(s) if len(s) > 5 else {}
     return out
 
@@ -123,7 +124,7 @@ def main():
     rows = []
     for name, s in tim.items():
         for pname, (a, b) in PERIODS.items():
-            ss = s[(s.index >= a) & (s.index <= b)]
+            ss = period(s, a, b)
             rows.append(dict(benchmark=name, period=pname, **core.perf_stats(ss)))
     pd.DataFrame(rows).to_csv("results/timing_benchmarks.csv", index=False)
 
@@ -173,7 +174,7 @@ def main():
         s = r[(r.index >= a) & (r.index <= b)].dropna()
         t = s.mean() / s.std() * np.sqrt(len(s))
         pv = 2 * stats.t.sf(abs(t), df=len(s) - 1)
-        st = core.perf_stats(eq[(eq.index >= a) & (eq.index <= b)])
+        st = core.perf_stats(period(eq, a, b))
         stats_rows.append(dict(period=pname, n_days=len(s), cagr=st["cagr"], sharpe=st["sharpe"],
                                max_dd=st["max_dd"], t_stat=round(t, 2), p_value=pv))
     pd.DataFrame(stats_rows).to_csv("results/statistics.csv", index=False)

@@ -58,6 +58,8 @@ def main() -> int:
             raise ValueError("当前持仓晚于计划日，请使用对应日期的模拟账副本")
         plan = stg.build_plan(market, res, params, account["positions"])
         plan["for_date"] = dm.next_trade_date(date)
+        from auction import prepare
+        prepare(account, plan, params)
         plan["replanned_at"] = date
         plan["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         plan["replan_note"] = "参数/规则变更后重算，未推送"

@@ -810,6 +810,7 @@ class MarketData:
     source: str = "akshare"
     industry_date: str = ""
     industries: dict[str, str] = field(default_factory=dict)
+    quarantine: set[str] = field(default_factory=set)
 
     def bar(self, code: str) -> pd.Series | None:
         df = self.bars.get(code)
@@ -926,8 +927,13 @@ def load_market(date: str | None, params) -> MarketData:
     except Exception:
         prev_day = None
 
+    from market_source import primary
+    main = primary(cand, date, hist_days)
+
     def fetch(r):
         code = r["code"]
+        if code in main:
+            return code, main[code]
         if today_ready:
             df = daily_cached(code, date, hist_days)
             # 只有缓存至少覆盖到“上一交易日”才走只读快路径。
@@ -1007,10 +1013,32 @@ def load_market(date: str | None, params) -> MarketData:
     if appended:
         print(f"[info] 用当日快照补齐 {appended} 只个股 K 线")
 
+    quarantine = set()
+    from market_source import validate, Conflict
+    for code, frame in list(bars.items()):
+        meta[code]["daily_source"] = "hithink_raw" if code in main else "backup_raw"
+        if frame.empty or str(frame.date.iloc[-1]) != date:
+            continue
+        try:
+            check = frame[["open","high","low","close","volume"]].astype(float)
+            check.index = pd.to_datetime(frame.date, format="%Y%m%d")
+            validate(check, pd.Timestamp(date))
+            if code in main and code in today_rows:
+                if abs(check.close.iloc[-1] - float(today_rows[code]["price"])) > .011:
+                    raise Conflict("snapshot mismatch")
+            if prev_day and len(frame)>1 and str(frame.date.iloc[-2]) != prev_day:
+                raise Conflict("gap before latest")
+        except (KeyError, ValueError, TypeError) as exc:
+            print("[market] quarantine",code,type(exc).__name__)
+            quarantine.add(code)
+            del bars[code]
+            meta.pop(code)
+    if not bars:
+        raise DataError("no validated prices")
     # Use one dated taxonomy for the scan and holdings outside the scan universe.
     industry_date, industries = load_industries(date, CACHE_DIR)
     for code, row in meta.items():
         row["industry"] = industries.get(code, "未分类")
     return MarketData(date=date, benchmark=str(params.get("timing.index_symbol")),
                       index=idx, bars=bars, meta=meta, source="akshare",
-                      industry_date=industry_date, industries=industries)
+                      industry_date=industry_date, industries=industries, quarantine=quarantine)

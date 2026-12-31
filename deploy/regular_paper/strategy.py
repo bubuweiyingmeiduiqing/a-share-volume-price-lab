@@ -511,7 +511,7 @@ def plan_lines(plan: dict, params, limit: int = 6) -> list[str]:
     for c in cands[:limit]:
         out.append(
             f"- **{c['code']} {c['name']}**（{eng_label(c['setup'])}，评分 {c['score']:.0f}）"
-            f" 开盘 {c['gap_min']:+.1%}~{c['gap_max']:+.1%} 买入，"
+            f" 竞价涨幅上限 {c['gap_max']:+.1%}，"
             f"止损 {c['stop']:.2f}（-{c['stop_pct']:.1%}），目标 {c['target_weight']:.0%} 仓"
         )
         if c.get("reasons"):

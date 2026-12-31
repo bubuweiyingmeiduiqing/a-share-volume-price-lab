@@ -61,12 +61,14 @@ def collect(day):
                             reason+'。核对正式披露及长期持有逻辑，风险标题可能涉及澄清或子公司。不会自动清仓。'))
             except Exception as exc:
                 errors.append(kind+'/'+c+'/'+type(exc).__name__)
+    # Unknown is distinct from a completed negative screen.
+    unknown = {err.split('/')[1] for err in errors}
     risk = {v[1] for v in events}
     for c,row in evaluate(frames).items():
         hit = message(c,row,providers[c])
         if hit:
             label,reason = hit
-            if c in risk and row['b1'] and not row['down']:
+            if c in risk | unknown and not row['down']:
                 continue
             events.append((f'行情/{c}/{day}',c,label,reason+' 数据源为'+providers[c]+'。'))
     return sorted(events),sorted(errors),providers
@@ -103,9 +105,14 @@ def scan(state,day,tokens,retry=False):
         book=json.loads(path.read_text('utf-8')) if path.exists() else {'accepted':{},'pending':{}}
         book['pending']={k:v for k,v in book['pending'].items() if v['date']==str(day)}
         events,errors,sources=collect(day)
-        if retry and errors:
+        # Never recycle a cached buy on a later failed or changed assessment.
+        current = {key for key, *_ in events}
+        for key in list(book['pending']):
+            if key.startswith('行情/') and key not in current:
+                del book['pending'][key]
+        if errors:
             events.append((f'健康/{day}', '', '数据不完整',
-                '未完成检查：'+'、'.join(errors)+'。缺日线时暂停池内 B2，缺失不代表无风险。'))
+                '未完成检查：'+'、'.join(errors)+'。涉缺失标的暂停 B1/B2，缺日线暂停全池 B2。'))
         book['last']={'date':str(day),'time':datetime.now(feed.CN).isoformat(),
                       'sources':sources,'errors':errors,'signals':[e[0] for e in events]}
         for key,code,label,reason in events:

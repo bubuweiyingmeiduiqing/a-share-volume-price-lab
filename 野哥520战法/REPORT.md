@@ -1,5 +1,7 @@
 # 野哥 520 战法：完整构建、回测与优化报告
 
+> **旧版研究存档**。下文的时间止损、年度收益与信号统计保留原值。新版按下一可卖开盘执行。历史数字不能用作新版业绩。旧账复核见 [四组对账](results/legacy_reconciliation.csv)，复现实验需 [KAI 和原始数据](../docs/P0.md)。
+
 > 研究用途，不构成投资建议。`live_execution_allowed=false`。
 > 数据区间：2014-01-02 – 2026-12-22；全 A 股票池；成本 0.15%/边（合计 0.3%）。
 > 代码与数据：[`README.md`](README.md)、[`DATA_AUDIT.md`](DATA_AUDIT.md)。

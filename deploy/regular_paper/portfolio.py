@@ -3,7 +3,7 @@
 L5/L6/L7：持仓状态、卖出梯度、账户与组合风控。
 
 卖出优先级（从高到低，不可违反）：
-  1. 硬止损（跳空低开按开盘价，否则按止损价）
+  1. 硬止损（当日确认，次一可成交开盘执行）
   2. 市场急跌清仓（CRASH）
   3. 放量急跌清仓（急跌放量立马撤）
   4. 无量急跌：只要还在 MA60 上方且 MA60 不向下，按洗盘处理，不卖
@@ -20,6 +20,7 @@ T+1：当日买入不可卖；跌停封死当日不可卖，顺延。
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pandas as pd
@@ -180,6 +181,12 @@ def buy(a: dict, cand: dict, price: float, date: str, cap: float,
     if shares < 100:
         return {"ok": False, "why": "扣费后不足一手"}
 
+    return open_lot(a, cand, px, shares, fee, date, params, entry_regime, target)
+
+
+def open_lot(a, cand, px, shares, fee, date, params, entry_regime, target):
+    amount = shares * px
+    stop = float(cand["stop"])
     a["cash"] -= amount + fee
     pos = {
         "code": cand["code"], "name": cand["name"], "setup": cand["setup"],
@@ -245,14 +252,40 @@ def sell(a: dict, pos: dict, price: float, date: str, reason: str,
 # 每日结算
 # ---------------------------------------------------------------------------
 
-def _sell_event(a, pos, price, date, reason, params, shares=None) -> dict:
-    r = sell(a, pos, price, date, reason, params, shares=shares)
-    action = "减半" if pos["shares"] > 0 and shares else "卖出"
-    return {"code": pos["code"], "name": pos["name"], "action": action,
-            **r, "reason": reason, "date": date}
+def defer(a, pos, price, date, reason, params, shares=None):
+    """Signal-day price is evidence, never a fill. Preserve oldest equal order."""
+    n = shares or pos["shares"]
+    if n > pos.get("exit", {}).get("shares", 0):
+        pos["exit"] = dict(shares=n, reason=reason, date=date)
+    return dict(action="次日卖出", code=pos["code"], name=pos["name"], **pos["exit"])
 
 
-def settle(a: dict, date: str, market: dm.MarketData, regime, params, *, on_exit=_sell_event) -> list[dict]:
+def execute_exits(a, market, params):
+    events = []
+    for pos in list(a["positions"]):
+        order = pos.get("exit")
+        date, code = market.date, pos["code"]
+        if not order or max(order["date"], pos["entry_date"]) >= date:
+            continue
+        bar = market.bar(code)
+        prev = market.prev_close(code)
+        if bar is None or not math.isfinite(prev) or prev <= 0:
+            continue
+        floor = ind.limit_down_price(prev, ind.limit_ratio(code, pos["name"]))
+        price = float(bar["open"])
+        if not math.isfinite(price) or price <= floor or floor <= 0:
+            continue
+        price = max(price, floor / (1 - params.get("portfolio.slippage")))
+        result = sell(a, pos, price, date, order["reason"], params, order["shares"])
+        a["trades"][-1]["signal_date"] = order["date"]
+        pos.pop("exit")
+        events.append(dict(action="减半" if pos["shares"] else "卖出",
+                           code=code, name=pos["name"], date=date,
+                           reason=order["reason"], **result))
+    return events
+
+
+def settle(a: dict, date: str, market: dm.MarketData, regime, params, *, on_exit=defer) -> list[dict]:
     events: list[dict] = []
     for pos in list(a["positions"]):
         if pos["entry_date"] >= date:
@@ -267,12 +300,6 @@ def settle(a: dict, date: str, market: dm.MarketData, regime, params, *, on_exit
         prev_close = float(df["close"].iloc[-2])
         close = float(bar["close"])
         pct = float(bar["pct"]) / 100.0
-        if on_exit is _sell_event and ind.is_limit_down_locked(pos["code"], pos["name"], bar, prev_close):
-            pos["last_close"] = close
-            events.append({"code": pos["code"], "name": pos["name"],
-                           "action": "跌停封死，卖出顺延", "date": date})
-            continue
-
         ma5 = ind.sma(df["close"], 5)
         ma10 = ind.sma(df["close"], int(params.get("holding.ma_trail")))
         ma20 = ind.sma(df["close"], int(params.get("holding.ma_trend")))
@@ -462,6 +489,10 @@ def closed_trades(a: dict) -> list[dict]:
         g["ret"] = g["pnl"] / g["basis"]
         g["date"] = t["date"]
     return list(groups.values())
+
+
+def win_text(s: dict) -> str:
+    return f"{s['win_rate']:.1%}" if s["n_trades"] else "无样本"
 
 
 def stats(a: dict) -> dict:

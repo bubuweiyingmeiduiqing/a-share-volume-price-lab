@@ -45,6 +45,7 @@ import strategy as stg
 import synthetic as sy
 from test_beta import BetaTest
 from test_quality7 import SevenTests
+from test_p0 import P0Tests
 from config import ConfigError, Params, load_params
 
 
@@ -265,6 +266,8 @@ class RegularPaperTest(unittest.TestCase):
         })
         plan = {"date": "20261111", "for_date": self.market.date, "state": "COLD",
                 "cap": 0.2, "allow_new": True, "candidates": [c]}
+        plan.update(date="20261105", params_digest=self.params.digest)
+        rd.prepare(acct, plan, self.params)
         fills = rd.execute_plan(acct, plan, self.market.date, self.market, self.params)
         self.assertTrue(any("最多 1 只" in str(x.get("reason", "")) for x in fills), fills)
 
@@ -295,19 +298,19 @@ class RegularPaperTest(unittest.TestCase):
     def test_volume_dump_exit(self):
         _, events = self._seed_and_settle()
         e = next(x for x in events if x["code"] == "600005")
-        self.assertEqual(e["action"], "卖出")
+        self.assertEqual(e["action"], "次日卖出")
         self.assertIn("放量急跌", e["reason"])
 
     def test_climax_exit(self):
         _, events = self._seed_and_settle()
         e = next(x for x in events if x["code"] == "600006")
-        self.assertEqual(e["action"], "卖出")
+        self.assertEqual(e["action"], "次日卖出")
         self.assertIn("连续大涨", e["reason"])
 
     def test_failed_spike_reduce(self):
         _, events = self._seed_and_settle()
         e = next(x for x in events if x["code"] == "600007")
-        self.assertEqual(e["action"], "减半")
+        self.assertEqual(e["action"], "次日卖出")
         self.assertIn("冲高回落", e["reason"])
 
     def test_market_climax_reduces_profitable_position(self):
@@ -315,7 +318,7 @@ class RegularPaperTest(unittest.TestCase):
         r.market_climax = True
         _, events = self._seed_and_settle(regime=r)
         e = next(x for x in events if x["code"] == "600007")
-        self.assertEqual(e["action"], "减半")
+        self.assertEqual(e["action"], "次日卖出")
         self.assertIn("人声鼎沸", e["reason"])
 
     # ------------------------------------------------------------------
@@ -347,10 +350,13 @@ class RegularPaperTest(unittest.TestCase):
                                    self.meta("600001"), self.market.date,
                                    self.params, self.regime)
         self.assertIsNotNone(c, why)
+        c["close"] = self.market.prev_close("600001")
         plan = {
             "date": "20261105", "for_date": self.market.date, "state": "TREND",
             "cap": 0.9, "allow_new": True, "candidates": [c],
         }
+        plan.update(date="20261105", params_digest=self.params.digest)
+        rd.prepare(acct, plan, self.params)
         fills = rd.execute_plan(acct, plan, self.market.date, self.market, self.params)
         self.assertTrue(any(x.get("action") == "买入" for x in fills), fills)
         self.assertEqual(len(acct["positions"]), 1)
@@ -968,7 +974,7 @@ class IndustryLimitTest(unittest.TestCase):
     def setUp(self):
         self.candidates = [
             {"code": code, "name": code, "industry": label, "score": 80 - i,
-             "gap_min": -0.03, "gap_max": 0.02, "stop": 9.5, "target_weight": 0.1,
+             "close": 10., "gap_min": -0.03, "gap_max": 0.02, "stop": 9.5, "target_weight": 0.1,
              "setup": "PLATFORM_SMALL_RISE"}
             for i, (code, label) in enumerate([
                 ("600001", "J66货币金融服务"), ("600002", "J66货币金融服务"),
@@ -1001,6 +1007,8 @@ class IndustryLimitTest(unittest.TestCase):
         market.bar.return_value = {"open": 10.0}
         with tempfile.TemporaryDirectory() as tmp:
             account = pf.load(self.params, Path(tmp) / "account.json")
+            self.plan["params_digest"] = self.params.digest
+            rd.prepare(account, self.plan, self.params)
             events = rd.execute_plan(account, self.plan, market.date, market, self.params)
             self.assertEqual([p["code"] for p in account["positions"]],
                              ["600001", "600002", "600004"])
@@ -1008,6 +1016,8 @@ class IndustryLimitTest(unittest.TestCase):
             self.assertEqual(market.bar.call_count, 3)
             self.plan["candidates"] = [dict(self.candidates[2], industry="未分类")]
             before = copy.deepcopy(account)
+            self.plan["params_digest"] = self.params.digest
+            rd.prepare(account, self.plan, self.params)
             events = rd.execute_plan(account, self.plan, market.date, market, self.params)
             self.assertEqual(events[0]["reason"], "行业待核")
             self.assertEqual(account, before)
@@ -1018,6 +1028,8 @@ class IndustryLimitTest(unittest.TestCase):
         market.bar.side_effect = lambda code: {"open": 10.5 if code == "600001" else 10.0}
         with tempfile.TemporaryDirectory() as tmp:
             account = pf.load(self.params, Path(tmp) / "account.json")
+            self.plan["params_digest"] = self.params.digest
+            rd.prepare(account, self.plan, self.params)
             events = rd.execute_plan(account, self.plan, market.date, market, self.params)
         self.assertEqual([p["code"] for p in account["positions"]], ["600002", "600004"])
         self.assertEqual(events[2]["reason"], "同行业名额已满")

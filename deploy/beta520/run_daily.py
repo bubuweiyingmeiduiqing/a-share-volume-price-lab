@@ -124,6 +124,61 @@ def _exits_table(ex: pd.DataFrame, T: str) -> str:
     return "\n".join(lines)
 
 
+def step(work, data_by_code, T, calendar, idx, universe, next_T, record=True):
+    """The only daily decision path. Never let replay see a future bar."""
+    data_by_code = {c: frame.loc[frame.date <= T].reset_index(drop=True)
+                    if not frame.empty and (not frame.date.is_monotonic_increasing or frame.date.iloc[-1] > T) else frame
+                    for c, frame in data_by_code.items() if frame is not None}
+    idx = idx.loc[idx.date <= T]
+    if idx.empty or not idx.date.is_monotonic_increasing or not idx.date.is_unique:
+        raise ValueError("invalid index dates")
+    regime = strategy.market_regime(idx, T)
+    if regime["date"] != T or T not in calendar or (next_T and next_T <= T):
+        raise ValueError("invalid index or session")
+    # 1) 先更新已有台账（入场/离场/收益/5日）
+    work = lg.update(work, data_by_code, T, calendar, idx)
+
+    # 2) 扫描全市场原始形态信号
+    signals = []
+    for rec in universe:
+        code = rec["code"]
+        name = str(rec.get("name", ""))
+        if cfg.EXCLUDE_ST and "ST" in name.upper():
+            continue
+        if cfg.EXCLUDE_BSE and code.startswith(("920", "83", "87", "88", "43")):
+            continue
+        df = data_by_code.get(code)
+        if not strategy.is_clean(df):
+            continue
+        if cfg.MIN_AMOUNT20 and float(df["amount"].tail(20).mean()) < cfg.MIN_AMOUNT20:
+            continue
+        f = strategy.features(df, T, calendar)
+        if f and f["signal"]:
+            f["code"] = code
+            f["name"] = rec.get("name", "")
+            signals.append(f)
+    top, n_signals, batch_day, trade_ok = strategy.select(signals, regime["ok"])
+    slots, held_codes = lg.open_slots(work, next_T)
+
+    executable_codes: set[str] = set()
+    if trade_ok:
+        for s in top:
+            if len(executable_codes) >= slots:
+                break
+            c = str(s["code"]).zfill(6)
+            if c in held_codes:
+                continue
+            executable_codes.add(c)
+    n_exec = len(executable_codes)
+
+    # 3) 写入新观察/新可执行（仅 live；测试/dry-run 不动台账）
+    if record:
+        rows = lg.pick_rows(top, T, next_T, executable_codes)
+        work = lg.append_picks(work, rows)
+
+    return work, top, n_signals, batch_day, trade_ok, slots, held_codes, executable_codes
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", default="", help="指定信号日 YYYY-MM-DD；默认最近交易日")
@@ -183,6 +238,8 @@ def main() -> None:
         if live and cfg.PUSH_ENABLED:
             push.send(cfg.PUSH_TITLE, msg)
         return
+    if idx.empty or not idx.date.is_monotonic_increasing or not idx.date.is_unique:
+        raise ValueError("invalid index dates")
     regime = strategy.market_regime(idx, T)
     print(f"[run] CSI300 close={regime['close']} ma200={regime['ma200']} ok={regime['ok']}", flush=True)
 
@@ -250,46 +307,9 @@ def main() -> None:
         data_by_code = data.fetch_universe(fetch_list, _start(T, cfg.FETCH_DAYS), T,
                                            threads=args.threads, cache_dir=cache_dir)
 
-    # 1) 先更新已有台账（入场/离场/收益/5日）
-    work = lg.update(work, data_by_code, T, calendar, idx)
-
-    # 2) 扫描全市场原始形态信号
-    signals = []
-    for rec in universe:
-        code = rec["code"]
-        name = str(rec.get("name", ""))
-        if cfg.EXCLUDE_ST and "ST" in name.upper():
-            continue
-        if cfg.EXCLUDE_BSE and code.startswith(("920", "83", "87", "88", "43")):
-            continue
-        df = data_by_code.get(code)
-        if not strategy.is_clean(df):
-            continue
-        if cfg.MIN_AMOUNT20 and float(df["amount"].tail(20).mean()) < cfg.MIN_AMOUNT20:
-            continue
-        f = strategy.features(df, T, calendar)
-        if f and f["signal"]:
-            f["code"] = code
-            f["name"] = rec.get("name", "")
-            signals.append(f)
-    top, n_signals, batch_day, trade_ok = strategy.select(signals, regime["ok"])
-    slots, held_codes = lg.open_slots(work, next_T)
-
-    executable_codes: set[str] = set()
-    if trade_ok:
-        for s in top:
-            if len(executable_codes) >= slots:
-                break
-            c = str(s["code"]).zfill(6)
-            if c in held_codes:
-                continue
-            executable_codes.add(c)
+    work, top, n_signals, batch_day, trade_ok, slots, held_codes, executable_codes = step(
+        work, data_by_code, T, calendar, idx, universe, next_T, live)
     n_exec = len(executable_codes)
-
-    # 3) 写入新观察/新可执行（仅 live；测试/dry-run 不动台账）
-    if live:
-        rows = lg.pick_rows(top, T, next_T, executable_codes)
-        work = lg.append_picks(work, rows)
 
     # 4) 今日离场/持仓
     ex = work[(work["executable"] == 1) &

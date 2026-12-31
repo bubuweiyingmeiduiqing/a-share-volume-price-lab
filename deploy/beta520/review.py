@@ -24,7 +24,7 @@ def _stats(df: pd.DataFrame, col: str) -> dict | None:
 def _fmt_stats(title: str, s: dict | None) -> str:
     if not s:
         return f"- {title}：无样本"
-    return (f"- {title}：成功率 **{s['win']*100:.1f}%**（n={s['n']}），"
+    return (f"- {title}：净收益为正占比 **{s['win']*100:.1f}%**（n={s['n']}），"
             f"平均 **{s['avg']*100:+.2f}%**，中位数 {s['med']*100:+.2f}%，"
             f"最好 {s['mx']*100:+.2f}% / 最差 {s['mn']*100:+.2f}%")
 
@@ -57,7 +57,9 @@ def build_review(ledger: pd.DataFrame, push_history: pd.DataFrame, block_n: int 
     execs = signals[(signals["executable"] == 1) &
                     (signals["status"].isin(["holding", "exit_pending", "closed"]))].copy() if not signals.empty else signals
     pending = picks[picks["entry_px"].isna()] if not picks.empty else picks
-    lines.append(f"- 研究Top10信号：{len(picks)} 只；已入场 {len(signals)}，待入场/未成交 {len(pending)}")
+    lines.append(f"- 研究Top10信号：{len(picks)} 只；有开盘参考价 {len(signals)}，无参考价 {len(pending)}")
+    orders = int((picks["executable"] == 1).sum()) if len(picks) else 0
+    lines.append(f"- 该批模拟委托 {orders} 笔，已成交 {len(execs)} 笔，未成交或待执行 {orders-len(execs)} 笔")
     lines.append(_fmt_stats("研究信号·截至今日（扣0.3%双边）", _stats(signals, "ret_to_date_net")))
     lines.append(_fmt_stats("研究信号·满5日（扣0.3%双边）", _stats(signals, "ret5_net")))
     if not execs.empty:
@@ -79,12 +81,12 @@ def build_review(ledger: pd.DataFrame, push_history: pd.DataFrame, block_n: int 
         hold = "—" if cs["hold"] is None else f"{cs['hold']:.1f}"
         lines.append(f"- 按策略离场（组合实际）：已平仓 {cs['n']} 笔，胜率 **{cs['win']*100:.1f}%**，"
                      f"平均 **{cs['avg']*100:+.2f}%**，中位数 {cs['med']*100:+.2f}%，"
-                     f"盈亏比 {pf}，平均持有 {hold} 日")
+                     f"盈利因子 {pf}，平均持有 {hold} 日")
         if "exit_reason" in closed.columns:
             vc = closed["exit_reason"].fillna("unknown").value_counts()
             lines.append("- 离场原因：" + "，".join(f"{k} {v}" for k, v in vc.items()))
     else:
-        lines.append("- 按策略离场（组合实际）：本周暂无已平仓交易")
+        lines.append("- 按策略离场（组合实际）：该批暂无已平仓交易")
     # 环境
     def _b(x):
         return x.astype(str).str.lower().isin(["true", "1", "1.0"])
@@ -110,7 +112,7 @@ def build_review(ledger: pd.DataFrame, push_history: pd.DataFrame, block_n: int 
         s1 = _stats(all_sig, "ret_to_date_net")
         c1 = _closed_stats(all_closed)
         if s1:
-            lines.append(f"- 累计：研究信号 {s1['n']} 只，胜率 {s1['win']*100:.1f}%，平均 {s1['avg']*100:+.2f}%；"
+            lines.append(f"- 累计：研究信号 {s1['n']} 只，净收益为正占比 {s1['win']*100:.1f}%，平均 {s1['avg']*100:+.2f}%；"
                          f"已平仓 {c1['n'] if c1 else 0} 笔"
                          + (f"，胜率 {c1['win']*100:.1f}%，平均 {c1['avg']*100:+.2f}%" if c1 else ""))
     lines.append("- 口径：买入=信号次日开盘；5日=买入后第5个交易日收盘；"

@@ -56,7 +56,7 @@ def load_plan(path) -> dict:
 
 
 def build(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
-    cands = plan.get("candidates", [])
+    cands = plan.get("orders", [])
     slots_left = max(0, int(params.get("portfolio.slots")) - len(acct["positions"]))
     eq = pf.equity(acct)
     cap = float(plan.get("cap", 0.0))
@@ -70,10 +70,10 @@ def build(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
 
     L.append(stg.industry_brief(plan, params))
     if cands:
-        L.append("**今日可买**（开盘价触发，不追高）")
+        L.append("**今日可买**（收盘预定数量及限价）")
         for c in cands[:6]:
             L.append(f"- **{c['code']} {c['name']}**（{c['industry']} · {eng_label(c['setup'])} · 评分 {c['score']:.0f}）")
-            L.append(f"  开盘 {c['gap_min']:+.1%} ~ {c['gap_max']:+.1%} 买入；"
+            L.append(f"  限价 {c.get('limit',0):.2f}，预留 {c.get('shares',0)} 股；"
                      f"止损 {c['stop']:.2f}；目标 {c['target_weight']:.0%} 仓")
             if c.get("reasons"):
                 L.append("  理由：" + "；".join(c["reasons"][:3]))
@@ -87,7 +87,7 @@ def build(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
         for p in acct["positions"]:
             cur = p.get("last_close", p["entry_price"])
             r = cur / p["entry_price"] - 1
-            tags = []
+            tags = [f"待卖{p['exit']['shares']}股"] if p.get("exit") else []
             if r >= float(params.get("holding.trail_start")):
                 tags.append("已到移动止盈区")
             if p.get("partial_done"):
@@ -102,9 +102,9 @@ def build(date: str, plan: dict, reg_state: str, acct: dict, params) -> str:
         L.append("")
 
     L.append("**执行规则**")
-    L.append("- 开盘不在区间 → 不买；高开超过硬性追高线 → 不买")
+    L.append("- 严格低于限价才模拟成交，低开也可能成交")
     L.append("- 一字/涨停开盘 → 买不进，跳过")
-    L.append("- 买入后 T+1 才能卖；盘中止损按计划价，不临时改单")
+    L.append("- 买入后 T+1 才能卖；止损收盘确认，下一可成交开盘执行")
     L.append("")
     L.append("> 模拟盘，非投资建议。")
     return "\n".join(L)

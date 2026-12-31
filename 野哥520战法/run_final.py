@@ -48,10 +48,31 @@ PERIODS = {
 }
 
 
+def period(eq, a, b):
+    # The first return of a window belongs to the window.
+    window = eq[(eq.index >= a) & (eq.index <= b)]
+    return pd.concat([eq[eq.index < a].tail(1), window]) if len(window) else window
+
+
+def portfolio_stats(hold, p):
+    if hold.empty:
+        return {"n_trades": 0, "win_rate": None}
+    fills = hold.rename(columns={"reason":"exit_reason"}).copy()
+    fills["net_ret"] = fills.exit_px*(1-p.sell_cost)/(fills.entry_px*(1+p.buy_cost))-1
+    fills["held_sessions"] = (pd.to_datetime(fills.exit_date) -
+                              pd.to_datetime(fills.entry_date)).dt.days
+    stats = core.trade_stats(fills)
+    if not stats.get("n_trades"):
+        return {"n_trades": 0, "win_rate": None}
+    stats["avg_calendar_days"] = stats.pop("avg_hold")
+    stats["median_calendar_days"] = stats.pop("median_hold")
+    return stats
+
+
 def period_stats(eq):
     out = {}
     for name, (a, b) in PERIODS.items():
-        s = eq[(eq.index >= a) & (eq.index <= b)]
+        s = period(eq, a, b)
         if len(s) < 5:
             continue
         st = core.perf_stats(s)
@@ -71,22 +92,27 @@ def main():
     for name, ov in CONFIGS.items():
         p = replace(base, **ov)
         tr, sig = core.generate_trades(panel, p, progress=False)
+        raw_signals = len(sig)
         tr, sig = core.apply_filters(tr, sig, market, p)
         eq, eqdf, hold = core.simulate_portfolio(tr, close_wide, dates, p)
         tr.to_parquet(f"results/{name}_trades.parquet", index=False)
         eqdf.to_csv(f"results/{name}_equity.csv")
         hold.to_parquet(f"results/{name}_holdings.parquet", index=False)
         st = core.perf_stats(eq, label=name)
-        ts = core.trade_stats(tr, label=name)
-        st.update({k: ts.get(k) for k in ("n_trades", "win_rate", "avg_ret", "median_ret",
-                                          "avg_win", "avg_loss", "profit_factor", "payoff",
-                                          "avg_hold")})
-        st["n_portfolio_trades"] = len(hold)
-        st["exposure"] = round(eqdf["n_pos"].mean(), 2)
+        st.update({"candidate_"+k:v for k,v in core.trade_stats(tr).items() if k!="label"})
+        st.update({"portfolio_"+k:v for k,v in portfolio_stats(hold,p).items() if k!="label"})
+        st.update(raw_signals=raw_signals, eligible_entries=len(tr),
+                  filled_buys=len(hold)+int(eqdf.n_pos.iloc[-1]),
+                  open_positions=int(eqdf.n_pos.iloc[-1]), closed_positions=len(hold),
+                  avg_positions=round(eqdf.n_pos.mean(),2),
+                  exposure=round(float((eqdf.market_value/eq).mean()),6),
+                  engine="research_fractional_v2")
         summary.append(st)
         for pname, pst in period_stats(eq).items():
             period_rows.append(dict(config=name, period=pname, **pst))
-        yr = eq.resample("YE").last().pct_change()
+        yr = eq.groupby(eq.index.year).last()
+        yr = yr / yr.shift(1, fill_value=p.initial_capital) - 1
+        yr.index = pd.to_datetime(yr.index.astype(str))
         yr = yr[yr.index.year >= 2014]
         for d, v in yr.items():
             yearly_rows.append(dict(config=name, year=d.year, ret=round(float(v) * 100, 2)))
@@ -115,7 +141,7 @@ def main():
     bench = []
     for label, s in (("CSI300", csi), ("EW_allA", ew)):
         for pname, (a, b) in PERIODS.items():
-            ss = s[(s.index >= a) & (s.index <= b)]
+            ss = period(s, a, b)
             if len(ss) > 5:
                 bench.append(dict(benchmark=label, period=pname, **core.perf_stats(ss)))
     pd.DataFrame(bench).to_csv("results/benchmark_stats.csv", index=False)

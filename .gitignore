@@ -2,6 +2,10 @@
 .DS_Store
 .localized
 
+# KAI private manifests and trials
+.research/
+**/state/evidence/
+
 # Python
 __pycache__/
 .pylibs/

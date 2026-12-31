@@ -85,7 +85,7 @@ def _next_sell(df: pd.DataFrame, j: int, T: str, code: str, name: str) -> int | 
     for k in range(j + 1, len(df)):
         if df["date"].iloc[k] > T:
             break
-        if not strategy.limit_down_open(df, str(df["date"].iloc[k]), code, name):
+        if np.isfinite(df["open"].iloc[k]) and df["open"].iloc[k] > 0 and not strategy.limit_down_open(df, str(df["date"].iloc[k]), code, name):
             return k
     return None
 
@@ -119,9 +119,7 @@ def simulate_exit(df: pd.DataFrame, entry_idx: int, T: str, code: str, name: str
             break
         held = smap.get(day, 0) - smap.get(entry_date, 0)
         if held >= cfg.MAX_HOLD:
-            return dict(status="closed", exit_signal_date=day, exit_date=day,
-                        exit_px=float(close.iloc[j]), exit_reason="time_close",
-                        held_sessions=held)
+            return _exit_next_open(df, j, T, code, name, entry_date, smap, "time_open")
         if close.iloc[j] <= entry_px * (1.0 - cfg.HARD_STOP):
             return _exit_next_open(df, j, T, code, name, entry_date, smap, "stop7")
         if ma5.iloc[j] > ma20.iloc[j]:
@@ -185,11 +183,19 @@ def update(ledger: pd.DataFrame, data_by_code: dict[str, pd.DataFrame], T: str,
            trade_dates: list[str], index_df: pd.DataFrame) -> pd.DataFrame:
     if ledger.empty:
         return ledger
+    for col in ("exit_signal_date","exit_date","exit_reason","last_date","eval5_date"):
+        if col in ledger:
+            ledger[col] = ledger[col].astype(object)
     for i in ledger.index:
         code = str(ledger.at[i, "code"]).zfill(6)
         name = str(ledger.at[i, "name"] or "")
         status = str(ledger.at[i, "status"])
+        if status == "closed":
+            # Never retroactively rewrite a settled fill across engine upgrades.
+            continue
         entry_date = ledger.at[i, "entry_date"]
+        if pd.notna(entry_date) and str(entry_date) > T:
+            continue
         entry_date = "" if pd.isna(entry_date) else str(entry_date)
         df = data_by_code.get(code)
         if df is None or df.empty:
